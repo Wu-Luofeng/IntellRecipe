@@ -42,14 +42,17 @@ start_service() {
     return
   fi
 
+  local log_file="${LOG_DIR}/${module}.log"
+
   # Command-line args beat env / application.yml. Ensures ES repos stay off when ES container is not used.
   if [ "${module}" = "item-service" ] && [ "${ITEM_ELASTICSEARCH_ENABLED:-true}" = "false" ]; then
     nohup java ${JAVA_OPTS:-} -jar "${jar}" \
+      --logging.file.name="${log_file}" \
       --spring.data.elasticsearch.repositories.enabled=false \
       --spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration,org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchDataAutoConfiguration \
       > /dev/null 2>&1 &
   else
-    nohup java ${JAVA_OPTS:-} -jar "${jar}" > /dev/null 2>&1 &
+    nohup java ${JAVA_OPTS:-} -jar "${jar}" --logging.file.name="${log_file}" > /dev/null 2>&1 &
   fi
   echo "$!" > "${pid_file}"
   echo "Started ${module}, pid $(cat "${pid_file}"), log ${LOG_DIR}/${module}.log"
