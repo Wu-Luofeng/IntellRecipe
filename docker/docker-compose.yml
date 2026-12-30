@@ -50,11 +50,14 @@ services:
       - ./es/data:/usr/share/elasticsearch/data
       - ./es/plugins:/usr/share/elasticsearch/plugins   # IK 分词器（版本必须与 ES 镜像一致）
 
-  # Kibana 7.17.24
+  # Kibana 7.17.24（日志看板，可选组件）
+  # 单机 4G 内存紧张：默认不随 `docker compose up -d` 启动（profiles=logs），需要看日志看板时再开：
+  #   docker compose --profile logs up -d kibana
   kibana:
     image: kibana:7.17.24
     container_name: intellrecipe-kibana
-    restart: always
+    profiles: ["logs"]
+    restart: "no"
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
       - TZ=Asia/Shanghai
@@ -76,10 +79,10 @@ services:
     container_name: intellrecipe-nacos
     environment:
       - MODE=standalone
-      # 内存压到 512m（默认 1g），单机部署下足够
-      - JVM_XMS=256m
-      - JVM_XMX=512m
-      - JVM_XMN=128m
+      # 内存压到 256m（默认 1g），standalone 单机注册发现足够
+      - JVM_XMS=128m
+      - JVM_XMX=256m
+      - JVM_XMN=64m
     ports:
       # 安全：仅回环
       - "127.0.0.1:8848:8848"

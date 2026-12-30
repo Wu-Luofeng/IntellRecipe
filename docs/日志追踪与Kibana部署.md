@@ -1,8 +1,13 @@
 # 全链路日志追踪 + Kibana 部署说明
 
-> 更新时间：2026-11-30
+> 更新时间：2026-12-30
 > 目标：一次请求从网关进来，跨多个微服务，所有相关日志用同一个 `traceId` 串起来，
 > 集中到 ES，在 Kibana 里一次搜索就能看到完整调用链。
+
+> **内存说明（2026-12-30）**：单机 4G 内存紧张，Kibana 常驻约 230MB（还会让 ES 堆多占 100MB+），
+> 已从默认启动里摘掉（`docker-compose.yml` 里 `profiles: ["logs"]`、`restart: "no"`）。
+> 日志照常采集进 ES；需要看板时再单独拉起：
+> `cd docker && sudo docker compose --profile logs up -d kibana`，看完 `sudo docker stop intellrecipe-kibana` 即可。
 
 ---
 
