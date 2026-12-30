@@ -50,28 +50,31 @@ services:
       - ./es/data:/usr/share/elasticsearch/data
       - ./es/plugins:/usr/share/elasticsearch/plugins   # IK 分词器（版本必须与 ES 镜像一致）
 
-  # Kibana 7.17.24（日志看板，可选组件）
-  # 单机 4G 内存紧张：默认不随 `docker compose up -d` 启动（profiles=logs），需要看日志看板时再开：
-  #   docker compose --profile logs up -d kibana
-  kibana:
-    image: kibana:7.17.24
-    container_name: intellrecipe-kibana
-    profiles: ["logs"]
-    restart: "no"
-    environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-      - TZ=Asia/Shanghai
-      # 单机 3.6G 内存，堆锁死 512m 防止把机器挤爆
-      - NODE_OPTIONS=--max-old-space-size=512
-      # 单机内网环境，关闭 xpack 安全认证（端口已限制回环，不对外）
-      - XPACK_SECURITY_ENABLED=false
-      - I18N_LOCALE=zh-CN
-      - SERVER_HOST=0.0.0.0
-    ports:
-      # 安全：仅回环，本地通过 SSH 隧道 -L 5601:127.0.0.1:5601 访问
-      - "127.0.0.1:5601:5601"
-    depends_on:
-      - elasticsearch
+  # ───────────────────────────────────────────────────────────────────────
+  # Kibana 7.17.24（日志看板，可选组件）—— 整段停用
+  #
+  # 为什么停：单机 4G 内存紧张，Kibana 常驻约 230MB，还会让 ES 堆多占 100MB+；
+  #   主业务（搜索/配餐）不依赖它，日志仍照常采集进 ES（intellrecipe-logs-*）。
+  #
+  # 为什么不用 profiles：服务器是 docker-compose v1.25，不认 profiles，会整文件解析失败。
+  #
+  # 恢复方式：取消下面注释 → cd docker && docker-compose up -d kibana（镜像保留在本地）
+  #
+  #   kibana:
+  #     image: kibana:7.17.24
+  #     container_name: intellrecipe-kibana
+  #     restart: "no"
+  #     environment:
+  #       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+  #       - TZ=Asia/Shanghai
+  #       - NODE_OPTIONS=--max-old-space-size=512
+  #       - XPACK_SECURITY_ENABLED=false
+  #       - I18N_LOCALE=zh-CN
+  #       - SERVER_HOST=0.0.0.0
+  #     ports:
+  #       - "127.0.0.1:5601:5601"
+  #     depends_on:
+  #       - elasticsearch
 
   # Nacos 2.2.0
   nacos:

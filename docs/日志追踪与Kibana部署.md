@@ -5,9 +5,9 @@
 > 集中到 ES，在 Kibana 里一次搜索就能看到完整调用链。
 
 > **内存说明（2026-12-30）**：单机 4G 内存紧张，Kibana 常驻约 230MB（还会让 ES 堆多占 100MB+），
-> 已从默认启动里摘掉（`docker-compose.yml` 里 `profiles: ["logs"]`、`restart: "no"`）。
-> 日志照常采集进 ES；需要看板时再单独拉起：
-> `cd docker && sudo docker compose --profile logs up -d kibana`，看完 `sudo docker stop intellrecipe-kibana` 即可。
+> 已在 `docker-compose.yml` 里整段注释停用（服务器是 docker-compose v1.25，不支持 profiles）。
+> 日志照常采集进 ES；需要看板时取消注释后 `cd docker && docker-compose up -d kibana`，
+> 看完 `sudo docker stop intellrecipe-kibana` 即可（镜像保留在本地）。
 
 ---
 
