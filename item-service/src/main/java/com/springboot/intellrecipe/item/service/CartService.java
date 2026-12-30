@@ -9,9 +9,18 @@ import java.util.List;
 public interface CartService extends IService<Cart> {
 
     /**
-     * 添加商品到购物车
+     * 添加商品到购物车（菜市场模式：按克称重）
+     *
+     * @param quantity 旧的按份数量（grams 为空时生效）
+     * @param grams    购买克数（优先；不足最低起购按起购计，向上取整到步长）
+     * @return 实际加入的克数
      */
-    void addToCart(Long userId, Long productId, Integer quantity);
+    int addToCart(Long userId, Long productId, Integer quantity, Integer grams);
+
+    /**
+     * 修改购物车商品克数（最低起购 / 步长校验）
+     */
+    void updateGrams(Long userId, Long id, Integer grams);
 
     /**
      * 查询用户购物车列表

@@ -1,5 +1,6 @@
 package com.springboot.intellrecipe.recipe.service.impl;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -10,7 +11,8 @@ import com.springboot.intellrecipe.recipe.entity.DietLogRecord;
 import com.springboot.intellrecipe.recipe.entity.Recipe;
 import com.springboot.intellrecipe.recipe.entity.RecipeIngredient;
 import com.springboot.intellrecipe.recipe.entity.UserPreference;
-import com.springboot.intellrecipe.recipe.mealplan.MealPlanPlanner;
+import com.springboot.intellrecipe.recipe.mealplan.LlmMealPlanner;
+import com.springboot.intellrecipe.recipe.mealplan.MealComposer;
 import com.springboot.intellrecipe.recipe.mapper.DietLogRecordMapper;
 import com.springboot.intellrecipe.recipe.mapper.IngredientQueryMapper;
 import com.springboot.intellrecipe.recipe.mapper.ProductQueryMapper;
@@ -18,6 +20,8 @@ import com.springboot.intellrecipe.recipe.mapper.RecipeIngredientMapper;
 import com.springboot.intellrecipe.recipe.mapper.RecipeMapper;
 import com.springboot.intellrecipe.recipe.mapper.UserPreferenceMapper;
 import com.springboot.intellrecipe.recipe.service.MealPlanService;
+import com.springboot.intellrecipe.recipe.vector.QdrantClient;
+import com.springboot.intellrecipe.recipe.vector.VectorIndexService;
 import com.springboot.intellrecipe.recipe.vo.MealPlanVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,24 +33,29 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 智能食谱规划：
+ * 智能食谱规划 v2（记录 → 食谱 → 按克下单）。
+ *
  * <pre>
- *   diet_log(当天记录) ──按 meal_type 分组──▶ 每餐目标向量 T (ingredientId → 克数)
- *   user_preference  ──▶ 忌口(硬过滤) / 菜系·口味(软加分)
- *   recipe + recipe_ingredient ──▶ 候选菜 (标准份配比 p)
- *   MealPlanPlanner.chooseOne ──▶ 早 1 道 / 午晚各 2 道（容量递进贪心）+ 缩放倍数 s
- *   残差 (T - s·p) ──▶ 直采补足项（保证买到的食材总量 == 记录量）
- *   product(一食材一商品) ──▶ 采购清单（100g/份 向上取整算份数）
+ *   diet_log(当天记录) ──▶ 每餐记录食材（2~3 种，精确到克）→ 目标热量 = 记录热量
+ *   VectorIndexService  ──▶ 用偏好文本从 Qdrant 召回同口味菜品（参考菜 / 菜谱库加分）
+ *   LlmMealPlanner(DeepSeek) ──▶ 自由配餐：可加少量辅料、同食材拆两菜、主料略减重
+ *          └─ 不可用 / 输出不合法 / 超时 ──▶ MealComposer（确定性：拆分 + 加配 + 热量配平）
+ *   菜品食材合计 ──▶ 采购清单：需买克数 → 最低起购/步长归一 → 实付克数（按克加购）
  * </pre>
  */
 @Slf4j
@@ -54,54 +63,73 @@ import java.util.TreeMap;
 public class MealPlanServiceImpl implements MealPlanService {
 
     private static final String[] MEAL_NAMES = {"早餐", "午餐", "晚餐", "加餐"};
-    private static final double EPS = 0.05;
-    private static final double DEFAULT_SPEC_GRAMS = 100.0;
+    private static final int MAX_CACHE = 400;
 
     @Resource
     private DietLogRecordMapper dietLogRecordMapper;
-
     @Resource
     private IngredientQueryMapper ingredientQueryMapper;
-
     @Resource
     private RecipeMapper recipeMapper;
-
     @Resource
     private RecipeIngredientMapper recipeIngredientMapper;
-
     @Resource
     private UserPreferenceMapper userPreferenceMapper;
-
     @Resource
     private ProductQueryMapper productQueryMapper;
+    @Resource
+    private VectorIndexService vectorIndexService;
+    @Resource
+    private LlmMealPlanner llmMealPlanner;
+    @Resource
+    private QdrantClient qdrantClient;
+
+    /** LLM 结果缓存：同用户同餐同记录同偏好同排除集 → 复用（换菜只重算目标餐） */
+    private final Map<String, List<MealComposer.Dish>> llmCache = new ConcurrentHashMap<String, List<MealComposer.Dish>>();
+    private final ExecutorService llmExecutor = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "llm-meal-plan");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Override
     public MealPlanVO generate(Long userId, MealPlanRequest req) {
         LocalDate date = parseDate(req == null ? null : req.getDate());
+        boolean useAi = req == null || req.getUseAi() == null || req.getUseAi();
+        boolean llmAvailable = llmMealPlanner.isAvailable();
+        boolean aiAvailable = useAi && llmAvailable;
 
         MealPlanVO vo = new MealPlanVO();
         vo.setDate(date.toString());
+        vo.setAiEnabled(aiAvailable);
+        vo.setAiEngine(llmAvailable ? "deepseek" : "template");
+        vo.setVectorBackend(String.valueOf(qdrantClient.info().get("backend")));
 
-        // ---------- 1. 当天饮食记录（目标向量按餐次分组） ----------
+        // ---------- 1. 当天记录 + 偏好 ----------
         List<DietLogRecord> logs = dietLogRecordMapper.selectList(new LambdaQueryWrapper<DietLogRecord>()
                 .eq(DietLogRecord::getUserId, userId)
                 .eq(DietLogRecord::getLogDate, date)
                 .orderByAsc(DietLogRecord::getId));
-
-        // ---------- 2. 基础数据：食材 / 菜品 / 偏好 / 商品 ----------
-        Map<Long, Ingredient> ingredientMap = new HashMap<Long, Ingredient>();
-        for (Ingredient ing : ingredientQueryMapper.selectList(null)) {
-            ingredientMap.put(ing.getId(), ing);
-        }
-        UserPreference preference = userPreferenceMapper.selectByUserId(userId);
-        MealPlanVO.PrefVO prefVO = buildPrefVO(preference);
-        vo.setPreference(prefVO);
+        UserPreference prefEntity = userPreferenceMapper.selectByUserId(userId);
+        String prefText = VectorIndexService.preferenceText(prefEntity);
+        MealComposer.Pref composerPref = buildComposerPref(prefEntity);
+        vo.setPreference(buildPrefVO(composerPref, prefEntity, prefText));
 
         if (logs == null || logs.isEmpty()) {
             vo.setEmpty(true);
-            vo.setMessage("这一天还没有饮食记录，请先在「今日食谱」里记下吃了什么、多少克");
+            vo.setMessage("这一天还没有饮食记录，请先在「今日食谱」里记下每餐吃了什么、多少克");
             return vo;
         }
+
+        // ---------- 2. 基础数据 ----------
+        Map<Long, Ingredient> ingredientMap = new HashMap<Long, Ingredient>();
+        List<MealComposer.Ing> catalog = new ArrayList<MealComposer.Ing>();
+        for (Ingredient ing : ingredientQueryMapper.selectList(null)) {
+            ingredientMap.put(ing.getId(), ing);
+            double kcal = ing.getCaloriesPer100g() == null ? 0d : ing.getCaloriesPer100g().doubleValue();
+            catalog.add(new MealComposer.Ing(ing.getId(), ing.getName(), kcal, 0));
+        }
+        Map<Long, Product> productByIngredient = loadProductsByIngredient();
 
         Map<Integer, LinkedHashMap<Long, Double>> targetsByMeal = new TreeMap<Integer, LinkedHashMap<Long, Double>>();
         for (DietLogRecord log : logs) {
@@ -121,495 +149,588 @@ public class MealPlanServiceImpl implements MealPlanService {
             return vo;
         }
 
-        List<MealPlanPlanner.Dish> dishes = loadDishes();
-        Map<Long, MealPlanPlanner.Dish> dishById = new HashMap<Long, MealPlanPlanner.Dish>();
-        for (MealPlanPlanner.Dish d : dishes) {
-            dishById.put(d.id, d);
+        // ---------- 3. 向量库：按口味偏好召回同口味菜品 ----------
+        Map<Long, Double> recipeScores;
+        List<Map<String, Object>> refDishes;
+        try {
+            recipeScores = vectorIndexService.searchDishScores(prefText, 12);
+            refDishes = vectorIndexService.recommendDishes(prefText, 5);
+        } catch (Exception e) {
+            log.warn("[vector] 召回失败，跳过偏好加权：{}", e.getMessage());
+            recipeScores = Collections.emptyMap();
+            refDishes = Collections.emptyList();
         }
-        Map<Long, Recipe> recipeMap = loadRecipes();
-        Map<Long, Product> productByIngredient = loadProductsByIngredient();
-        MealPlanPlanner.Pref pref = buildPlannerPref(preference, ingredientMap);
+        List<MealComposer.LibraryDish> library = loadLibrary(ingredientMap);
+        Map<Long, Recipe> recipeMap = new HashMap<Long, Recipe>();
+        for (Recipe r : recipeMapper.selectList(new LambdaQueryWrapper<Recipe>().eq(Recipe::getStatus, 1))) {
+            recipeMap.put(r.getId(), r);
+        }
 
-        // ---------- 3. 逐餐生成 ----------
-        Map<Long, Double> dishTotalByIngredient = new HashMap<Long, Double>();
-        Map<Long, Double> targetTotalByIngredient = new HashMap<Long, Double>();
+        boolean targeted = req != null && req.getMealType() != null;
+        Set<String> excludeNames = new HashSet<String>();
+        if (targeted && req.getExcludeDishNames() != null) {
+            excludeNames.addAll(req.getExcludeDishNames());
+        }
+        List<String> keepNames = targeted && req.getKeepDishNames() != null
+                ? req.getKeepDishNames() : Collections.<String>emptyList();
+        List<MealPlanRequest.KeepDish> keepDishes = targeted && req.getKeepDishes() != null
+                ? req.getKeepDishes() : Collections.<MealPlanRequest.KeepDish>emptyList();
 
-        double allTargetGrams = 0, allPlanGrams = 0, allTargetCal = 0, allPlanCal = 0;
-        double allCoveredGrams = 0, allOverflowGrams = 0;
+        // ---------- 4. 逐餐组装草稿，AI 配餐并发提交 ----------
+        List<MealDraft> drafts = new ArrayList<MealDraft>();
+        Map<Integer, Future<List<MealComposer.Dish>>> futures = new HashMap<Integer, Future<List<MealComposer.Dish>>>();
+        for (Map.Entry<Integer, LinkedHashMap<Long, Double>> entry : targetsByMeal.entrySet()) {
+            MealDraft draft = new MealDraft();
+            draft.mealType = entry.getKey();
+            draft.mealName = draft.mealType >= 0 && draft.mealType < MEAL_NAMES.length
+                    ? MEAL_NAMES[draft.mealType] : "加餐";
+            for (Map.Entry<Long, Double> t : entry.getValue().entrySet()) {
+                Ingredient ing = ingredientMap.get(t.getKey());
+                String name = ing != null ? ing.getName() : ("食材#" + t.getKey());
+                double kcal = ing != null && ing.getCaloriesPer100g() != null ? ing.getCaloriesPer100g().doubleValue() : 0d;
+                draft.records.add(new MealComposer.Ing(t.getKey(), name, kcal, t.getValue()));
+                draft.targetCalories += kcal * t.getValue() / 100.0;
+            }
+            // 只有被指定的那一餐才应用"排除/保留"，其它餐次保持原样（缓存命中）
+            boolean thisMealTargeted = targeted && req.getMealType() != null
+                    && req.getMealType().intValue() == draft.mealType;
+            if (thisMealTargeted && !keepDishes.isEmpty()) {
+                applyKeepDishes(draft, keepDishes, ingredientMap);
+            }
+            drafts.add(draft);
+
+            if (!aiAvailable || draft.mealType == 3 || draft.skipCompose) continue;
+            final LlmMealPlanner.Context ctx = new LlmMealPlanner.Context();
+            ctx.mealType = draft.mealType;
+            ctx.mealName = draft.mealName;
+            ctx.records = draft.restRecords != null ? draft.restRecords : draft.records;
+            ctx.targetCalories = draft.restRecords != null ? draft.restCalories : draft.targetCalories;
+            ctx.catalog = catalog;
+            ctx.pref = composerPref;
+            ctx.referenceDishes = refDishes;
+            if (draft.restRecords != null) ctx.maxDishes = 1;
+            if (thisMealTargeted) {
+                ctx.excludeNames = new ArrayList<String>(excludeNames);
+                ctx.keepDishNames = new ArrayList<String>(keepNames);
+                if (!draft.keptDishes.isEmpty()) {
+                    // 保留菜已经占用了一份，AI 只负责被换掉的那一道，不能和保留菜重名
+                    for (MealComposer.Dish k : draft.keptDishes) ctx.excludeNames.add(k.name);
+                }
+            }
+            final String key = cacheKey(ctx);
+            List<MealComposer.Dish> cached = llmCache.get(key);
+            if (cached != null && !cached.isEmpty()) {
+                draft.aiDishes = cached;
+                continue;
+            }
+            futures.put(draft.mealType, llmExecutor.submit(() -> {
+                List<MealComposer.Dish> res = llmMealPlanner.plan(ctx);
+                if (res != null && !res.isEmpty()) {
+                    if (llmCache.size() > MAX_CACHE) llmCache.clear();
+                    llmCache.put(key, res);
+                }
+                return res;
+            }));
+        }
+
+        // ---------- 5. 逐餐落成 VO，并汇总食材用量 ----------
+        Map<Long, Double> globalTotal = new LinkedHashMap<Long, Double>();
+        Map<Long, Double> recordTotalGrams = new LinkedHashMap<Long, Double>();
+        Set<Long> recordIngIds = new HashSet<Long>();
+        Set<Long> addedIngIds = new LinkedHashSet<Long>();
+        boolean anyAiFallback = false;
+        double allTargetCal = 0, allPlanCal = 0, allTargetGrams = 0, allPlanGrams = 0;
         int dishCount = 0;
 
-        for (Map.Entry<Integer, LinkedHashMap<Long, Double>> entry : targetsByMeal.entrySet()) {
-            int mealType = entry.getKey();
-            LinkedHashMap<Long, Double> targets = entry.getValue();
+        for (MealDraft draft : drafts) {
+            for (MealComposer.Ing r : draft.records) {
+                recordTotalGrams.merge(r.id, r.grams, Double::sum);
+                recordIngIds.add(r.id);
+            }
+            double recordGrams = 0;
+            for (MealComposer.Ing r : draft.records) recordGrams += r.grams;
 
             MealPlanVO.MealVO mealVO = new MealPlanVO.MealVO();
-            mealVO.setMealType(mealType);
-            mealVO.setMealName(mealType >= 0 && mealType < MEAL_NAMES.length ? MEAL_NAMES[mealType] : "加餐");
-
-            double mealTargetGrams = 0, mealTargetCal = 0;
-            for (Map.Entry<Long, Double> t : targets.entrySet()) {
-                double g = t.getValue();
-                mealTargetGrams += g;
-                mealTargetCal += calories(g, ingredientMap.get(t.getKey()));
-                Double old = targetTotalByIngredient.get(t.getKey());
-                targetTotalByIngredient.put(t.getKey(), (old == null ? 0d : old) + g);
+            mealVO.setMealType(draft.mealType);
+            mealVO.setMealName(draft.mealName);
+            for (MealComposer.Ing r : draft.records) {
+                MealPlanVO.RecordVO rv = new MealPlanVO.RecordVO();
+                rv.setIngredientId(r.id);
+                rv.setName(r.name);
+                rv.setGrams(BD(round1(r.grams)));
+                rv.setCalories(BD(round1(r.kcalPer100g * r.grams / 100.0)));
+                mealVO.getRecords().add(rv);
             }
 
-            // 本餐菜品用量（按食材聚合）
-            Map<Long, Double> mealDishByIngredient = new HashMap<Long, Double>();
-            double mealDishCal = 0;
-            double mealPlanGrams = 0;
-
-            // 加餐不配菜（水果/零食/主食类），直接按记录采购
-            if (mealType == 3) {
-                mealVO.setTip("加餐不配菜，按记录克数直接采购");
-            } else {
-                boolean targeted = req != null && req.getMealType() != null && req.getMealType() == mealType;
-                List<Long> pinDishIds = targeted ? req.getPinDishIds() : null;
-                Set<Long> excludeDishIds = null;
-                if (targeted && req.getExcludeDishIds() != null) {
-                    excludeDishIds = new HashSet<Long>(req.getExcludeDishIds());
-                }
-                List<MealPlanPlanner.Pick> picks = selectMealPicks(mealType, targets, dishes, dishById, pref,
-                        pinDishIds, excludeDishIds);
-                if (picks.isEmpty()) {
-                    mealVO.setTip("菜谱库里暂时没有与这些食材匹配的菜，已按记录克数直接采购");
-                } else {
-                    // 「换一道」时把新菜放回被替换的位置（pinned 之后的最后一道是本次新选的）
-                    if (targeted && req.getReplaceIndex() != null && pinDishIds != null
-                            && picks.size() > pinDishIds.size()) {
-                        int idx = req.getReplaceIndex();
-                        MealPlanPlanner.Pick moved = picks.remove(picks.size() - 1);
-                        if (idx >= 0 && idx < picks.size()) {
-                            picks.add(idx, moved);
-                        } else {
-                            picks.add(moved);
+            List<MealComposer.Dish> dishes = null;
+            boolean aiUsed = false;
+            if (draft.mealType != 3) {
+                if (draft.aiDishes != null) {
+                    dishes = draft.aiDishes;
+                    aiUsed = true;
+                } else if (!draft.skipCompose) {
+                    Future<List<MealComposer.Dish>> f = futures.get(draft.mealType);
+                    if (f != null) {
+                        try {
+                            dishes = f.get(28, TimeUnit.SECONDS);
+                        } catch (Exception e) {
+                            log.warn("[LLM] 等待餐次 {} 超时/失败：{}", draft.mealType, e.getMessage());
+                            dishes = null;
                         }
                     }
-                    for (MealPlanPlanner.Pick pick : picks) {
-                        MealPlanVO.DishVO dishVO = buildDishVO(pick, recipeMap, ingredientMap, targets,
-                                productByIngredient, mealDishByIngredient, dishTotalByIngredient);
-                        mealVO.getDishes().add(dishVO);
-                        mealDishCal += dishVO.getCalories().doubleValue();
-                        dishCount++;
+                    if (dishes != null && !dishes.isEmpty()) {
+                        aiUsed = true;
+                    } else {
+                        if (aiAvailable) anyAiFallback = true;
+                        MealComposer.Options opts = new MealComposer.Options();
+                        opts.library = library;
+                        opts.recipeScores = recipeScores;
+                        boolean mealTargeted = targeted && req.getMealType() != null
+                                && req.getMealType().intValue() == draft.mealType;
+                        if (mealTargeted) opts.excludeNames = new HashSet<String>(excludeNames);
+                        if (draft.restRecords != null) {
+                            // 换一道：只用被换菜占用的食材重算 1 道，且必须避开保留菜的名字
+                            opts.maxDishes = 1;
+                            for (MealComposer.Dish k : draft.keptDishes) opts.excludeNames.add(k.name);
+                            dishes = MealComposer.compose(draft.restRecords, catalog, composerPref, opts);
+                        } else {
+                            dishes = MealComposer.compose(draft.records, catalog, composerPref, opts);
+                        }
                     }
                 }
-            }
-            for (Double g : mealDishByIngredient.values()) {
-                mealPlanGrams += g;
+                if (!draft.keptDishes.isEmpty()) {
+                    List<MealComposer.Dish> merged = new ArrayList<MealComposer.Dish>(draft.keptDishes);
+                    if (dishes != null) merged.addAll(dishes);
+                    dishes = merged;
+                    if (draft.restRecords != null) {
+                        double keptCal = 0;
+                        for (MealComposer.Dish k : draft.keptDishes) keptCal += k.calories();
+                        scaleNewDishes(dishes, draft.keptDishes.size(), draft.targetCalories - keptCal);
+                    }
+                }
             }
 
-            // 直采补足：记录量 - 菜品已覆盖量
-            double mealDirectCal = 0;
-            double mealCovered = 0;
-            double mealOverflow = 0;
-            for (Map.Entry<Long, Double> t : targets.entrySet()) {
-                long ingId = t.getKey();
-                double targetG = t.getValue();
-                double dishG = mealDishByIngredient.containsKey(ingId) ? mealDishByIngredient.get(ingId) : 0d;
-                Ingredient ing = ingredientMap.get(ingId);
-                // 容差：差值 <= max(5g, 记录的 3%) 视为吻合，不做「补 5g 鸡翅」这种无意义的直采
-                double tolerance = Math.max(5.0, targetG * 0.03);
-                if (dishG < targetG - tolerance) {
-                    double directG = round1(targetG - dishG);
-                    MealPlanVO.DirectVO direct = new MealPlanVO.DirectVO();
-                    direct.setIngredientId(ingId);
-                    direct.setName(ingName(ing, ingId));
-                    direct.setImage(ing == null ? null : ing.getImage());
-                    direct.setGrams(BigDecimal.valueOf(directG));
-                    direct.setTargetGrams(BigDecimal.valueOf(round1(targetG)));
-                    direct.setCalories(BigDecimal.valueOf(round1(calories(directG, ing))));
-                    Product p = productByIngredient.get(ingId);
-                    if (p != null) {
-                        direct.setProductId(p.getId());
-                        direct.setProductName(p.getName());
+            double planCal = 0;
+            double planGrams = 0;
+            if (draft.mealType == 3 || dishes == null || dishes.isEmpty()) {
+                // 加餐 / 无法配菜：按记录直接采购
+                mealVO.setSource("记录直采");
+                mealVO.setTip(draft.mealType == 3 ? "加餐不配菜，按记录克数直接采购" : "本餐记录食材不足以配菜，已按记录克数直接采购");
+                for (MealComposer.Ing r : draft.records) {
+                    globalTotal.merge(r.id, r.grams, Double::sum);
+                    MealPlanVO.UsageVO uv = new MealPlanVO.UsageVO();
+                    uv.setIngredientId(r.id);
+                    uv.setName(r.name);
+                    uv.setRecordGrams(BD(round1(r.grams)));
+                    uv.setUsedGrams(BD(round1(r.grams)));
+                    uv.setPct(BD(100));
+                    mealVO.getRecordUsage().add(uv);
+                }
+                planCal = draft.targetCalories;
+                planGrams = recordGrams;
+            } else {
+                Map<Long, Double> usedByIng = new HashMap<Long, Double>();
+                Map<Long, MealPlanVO.AddedVO> addedMap = new LinkedHashMap<Long, MealPlanVO.AddedVO>();
+                Set<String> sourceSet = new LinkedHashSet<String>();
+                for (MealComposer.Dish d : dishes) {
+                    MealPlanVO.DishVO dv = new MealPlanVO.DishVO();
+                    dv.setDishId(d.recipeId);
+                    dv.setName(d.name);
+                    dv.setDescription(d.description);
+                    dv.setCuisineType(d.cuisineType);
+                    dv.setTasteProfile(d.tasteProfile);
+                    dv.setSource(d.source);
+                    dv.setSteps(new ArrayList<String>(d.steps));
+                    sourceSet.add(d.source);
+                    Recipe recipeRow = d.recipeId == null ? null : recipeMap.get(d.recipeId);
+                    if (recipeRow != null) {
+                        dv.setImage(recipeRow.getImage());
+                        dv.setCookingTime(recipeRow.getCookingTime());
+                        dv.setDifficulty(recipeRow.getDifficulty());
                     }
-                    mealVO.getDirects().add(direct);
-                    mealDirectCal += calories(directG, ing);
-                    mealPlanGrams += directG;
-                    mealCovered += dishG;
-                } else {
-                    mealCovered += targetG;
-                    if (dishG > targetG + EPS) {
-                        mealOverflow += dishG - targetG;
+                    double dishCal = 0;
+                    StringBuilder dishText = new StringBuilder();
+                    dishText.append(d.name).append(' ').append(d.description == null ? "" : d.description)
+                            .append(' ').append(d.cuisineType == null ? "" : d.cuisineType)
+                            .append(' ').append(d.tasteProfile == null ? "" : d.tasteProfile);
+                    for (MealComposer.DishItem it : d.items) {
+                        double grams = round1(it.grams);
+                        double cal = it.ing.kcalPer100g * grams / 100.0;
+                        dishCal += cal;
+                        dishText.append(' ').append(it.ing.name);
+                        MealPlanVO.DishIngredientVO iv = new MealPlanVO.DishIngredientVO();
+                        iv.setIngredientId(it.ing.id);
+                        iv.setName(it.ing.name);
+                        iv.setGrams(BD(grams));
+                        iv.setRole(it.role);
+                        iv.setInTarget("main".equals(it.role));
+                        iv.setCalories(BD(round1(cal)));
+                        Ingredient ingRow = ingredientMap.get(it.ing.id);
+                        iv.setImage(ingRow == null ? null : ingRow.getImage());
+                        Product p = productByIngredient.get(it.ing.id);
+                        if (p != null) {
+                            iv.setProductId(p.getId());
+                            iv.setProductName(p.getName());
+                        }
+                        dv.getIngredients().add(iv);
+
+                        globalTotal.merge(it.ing.id, grams, Double::sum);
+                        planGrams += grams;
+                        if ("main".equals(it.role)) {
+                            usedByIng.merge(it.ing.id, grams, Double::sum);
+                        } else {
+                            MealPlanVO.AddedVO av = addedMap.get(it.ing.id);
+                            if (av == null) {
+                                av = new MealPlanVO.AddedVO();
+                                av.setIngredientId(it.ing.id);
+                                av.setName(it.ing.name);
+                                av.setGrams(BigDecimal.ZERO);
+                                av.setCalories(BigDecimal.ZERO);
+                                av.setRole(it.role);
+                                if (p != null) av.setProductName(p.getName());
+                                addedMap.put(it.ing.id, av);
+                                addedIngIds.add(it.ing.id);
+                            }
+                            av.setGrams(av.getGrams().add(BD(grams)));
+                            av.setCalories(av.getCalories().add(BD(round1(cal))));
+                            if ("aux".equals(it.role)) av.setRole("aux");
+                        }
                     }
+                    dv.setCalories(BD(round1(dishCal)));
+                    double sim = vectorIndexService.similarity(prefText, dishText.toString());
+                    dv.setPrefScore(BigDecimal.valueOf(sim).setScale(3, RoundingMode.HALF_UP));
+                    planCal += dishCal;
+                    mealVO.getDishes().add(dv);
+                    dishCount++;
+                }
+                mealVO.getAddedIngredients().addAll(addedMap.values());
+                for (MealComposer.Ing r : draft.records) {
+                    double used = usedByIng.containsKey(r.id) ? usedByIng.get(r.id) : 0d;
+                    MealPlanVO.UsageVO uv = new MealPlanVO.UsageVO();
+                    uv.setIngredientId(r.id);
+                    uv.setName(r.name);
+                    uv.setRecordGrams(BD(round1(r.grams)));
+                    uv.setUsedGrams(BD(round1(used)));
+                    uv.setPct(r.grams > 0 ? BD(round1(used / r.grams * 100.0)) : BD(0));
+                    mealVO.getRecordUsage().add(uv);
+                }
+                if (aiUsed) mealVO.setSource("AI 定制");
+                else if (sourceSet.contains("菜谱库")) mealVO.setSource("菜谱库");
+                else mealVO.setSource("模板合成");
+                if (!draft.keptDishes.isEmpty()) {
+                    List<String> keptNames = new ArrayList<String>();
+                    for (MealComposer.Dish k : draft.keptDishes) keptNames.add(k.name);
+                    mealVO.setTip("已保留「" + String.join("」「", keptNames) + "」原配比不变，只重算了你换掉的那一道");
                 }
             }
-            mealVO.setTargetGrams(BigDecimal.valueOf(round1(mealTargetGrams)));
-            mealVO.setPlanGrams(BigDecimal.valueOf(round1(mealPlanGrams)));
-            mealVO.setTargetCalories(BigDecimal.valueOf(round1(mealTargetCal)));
-            mealVO.setPlanCalories(BigDecimal.valueOf(round1(mealDishCal + mealDirectCal)));
-            mealVO.setCoveragePct(pct(mealCovered, mealTargetGrams));
+
+            mealVO.setTargetCalories(BD(round1(draft.targetCalories)));
+            mealVO.setPlanCalories(BD(round1(planCal)));
+            mealVO.setCalorieDiffPct(BD(draft.targetCalories > 0
+                    ? round1((planCal / draft.targetCalories - 1.0) * 100.0) : 0d));
+            mealVO.setRecordGrams(BD(round1(recordGrams)));
+            mealVO.setPlanGrams(BD(round1(planGrams)));
             vo.getMeals().add(mealVO);
 
-            allTargetGrams += mealTargetGrams;
-            allPlanGrams += mealPlanGrams;
-            allTargetCal += mealTargetCal;
-            allPlanCal += mealDishCal + mealDirectCal;
-            allCoveredGrams += mealCovered;
-            allOverflowGrams += mealOverflow;
-
-            for (Map.Entry<Long, Double> t : targets.entrySet()) {
-                dishTotalByIngredient.putIfAbsent(t.getKey(), 0d);
-            }
+            allTargetCal += draft.targetCalories;
+            allPlanCal += planCal;
+            allTargetGrams += recordGrams;
+            allPlanGrams += planGrams;
         }
 
-        // 去重计数：被覆盖到的目标食材种数
-        int coveredKinds = 0;
-        for (Map.Entry<Long, Double> t : targetTotalByIngredient.entrySet()) {
-            if (dishTotalByIngredient.containsKey(t.getKey()) && dishTotalByIngredient.get(t.getKey()) > EPS) {
-                coveredKinds++;
-            }
-        }
-
-        // ---------- 4. 汇总 + 采购清单 ----------
-        MealPlanVO.TotalsVO totals = vo.getTotals();
-        totals.setTargetGrams(BigDecimal.valueOf(round1(allTargetGrams)));
-        totals.setPlanGrams(BigDecimal.valueOf(round1(allPlanGrams)));
-        totals.setTargetCalories(BigDecimal.valueOf(round1(allTargetCal)));
-        totals.setPlanCalories(BigDecimal.valueOf(round1(allPlanCal)));
-        totals.setCoveragePct(pct(allCoveredGrams, allTargetGrams));
-        totals.setDeviationPct(pct(allOverflowGrams, allTargetGrams));
-        totals.setTargetIngredientCount(targetTotalByIngredient.size());
-        totals.setCoveredIngredientCount(coveredKinds);
-        totals.setDishCount(dishCount);
-
-        List<MealPlanVO.CartItemVO> cartItems = buildCartItems(targetTotalByIngredient, dishTotalByIngredient,
-                ingredientMap, productByIngredient);
+        // ---------- 6. 采购清单（按克称重 + 最低起购/步长） ----------
+        List<MealPlanVO.CartItemVO> cartItems = buildCartItems(globalTotal, recordIngIds, ingredientMap, productByIngredient);
         vo.setCartItems(cartItems);
-        totals.setCartItemCount(cartItems.size());
-        BigDecimal cartTotal = BigDecimal.ZERO;
-        for (MealPlanVO.CartItemVO item : cartItems) {
-            cartTotal = cartTotal.add(item.getSubtotal() == null ? BigDecimal.ZERO : item.getSubtotal());
+
+        // ---------- 7. 汇总 ----------
+        MealPlanVO.TotalsVO totals = vo.getTotals();
+        totals.setTargetCalories(BD(round1(allTargetCal)));
+        totals.setPlanCalories(BD(round1(allPlanCal)));
+        totals.setCalorieDiffPct(BD(allTargetCal > 0 ? round1((allPlanCal / allTargetCal - 1.0) * 100.0) : 0d));
+        totals.setTargetGrams(BD(round1(allTargetGrams)));
+        totals.setPlanGrams(BD(round1(allPlanGrams)));
+        totals.setDishCount(dishCount);
+        totals.setAddedIngredientCount(addedIngIds.size());
+        totals.setRecordKinds(recordIngIds.size());
+        int usedKinds = 0;
+        for (Long id : recordIngIds) {
+            if (globalTotal.containsKey(id) && globalTotal.get(id) > 0.05) {
+                // 只统计真正进了菜（而不是仅当调料）的记录食材
+                boolean usedAsMain = false;
+                for (MealPlanVO.MealVO m : vo.getMeals()) {
+                    for (MealPlanVO.UsageVO u : m.getRecordUsage()) {
+                        if (id.equals(u.getIngredientId()) && u.getUsedGrams().doubleValue() > 0.05) usedAsMain = true;
+                    }
+                }
+                if (usedAsMain) usedKinds++;
+            }
         }
+        totals.setUsedKinds(usedKinds);
+        totals.setCartItemCount(cartItems.size());
+        BigDecimal needTotal = BigDecimal.ZERO, buyTotal = BigDecimal.ZERO, cartTotal = BigDecimal.ZERO;
+        for (MealPlanVO.CartItemVO ci : cartItems) {
+            needTotal = needTotal.add(ci.getNeedGrams());
+            buyTotal = buyTotal.add(ci.getBuyGrams());
+            cartTotal = cartTotal.add(ci.getSubtotal());
+        }
+        totals.setNeedGramsTotal(needTotal.setScale(1, RoundingMode.HALF_UP));
+        totals.setBuyGramsTotal(buyTotal.setScale(1, RoundingMode.HALF_UP));
         totals.setCartTotalPrice(cartTotal.setScale(2, RoundingMode.HALF_UP));
+
+        // ---------- 8. 提示 ----------
+        if (llmAvailable) {
+            vo.getNotices().add("已启用 DeepSeek 智能配餐：模型负责菜品创意，克数与热量经服务端校验配平");
+        } else {
+            vo.getNotices().add("未配置 DeepSeek Key：当前由确定性模板合成配餐（拆分 + 加配 + 热量配平）");
+        }
+        if (anyAiFallback) {
+            vo.getNotices().add("部分餐次 AI 调用失败或输出未通过校验，已自动由模板合成兜底");
+        }
+        if ("memory-fallback".equals(vo.getVectorBackend())) {
+            vo.getNotices().add("向量库 Qdrant 暂不可用，本次口味匹配已降级为内存向量检索");
+        }
         vo.setEmpty(false);
         return vo;
     }
 
-    /** 早 1 道、午/晚各 2 道（一荤一素），加餐 0 道 */
-    private static final int[] MAX_DISHES = {1, 2, 2, 0};
-
-    /**
-     * 为一餐选菜（按「容量递进」贪心）：
-     * <ol>
-     *   <li>先把用户要保留的菜（换一道时的 pin）按当前容量定缩放；</li>
-     *   <li>再用剩余容量挑下一道菜，直到达到该餐上限；追加的菜必须有实质贡献才要，否则宁可直采。</li>
-     * </ol>
-     */
-    private List<MealPlanPlanner.Pick> selectMealPicks(int mealType,
-                                                       LinkedHashMap<Long, Double> targets,
-                                                       List<MealPlanPlanner.Dish> dishes,
-                                                       Map<Long, MealPlanPlanner.Dish> dishById,
-                                                       MealPlanPlanner.Pref pref,
-                                                       List<Long> pinDishIds,
-                                                       Set<Long> excludeDishIds) {
-        int maxDishes = mealType >= 0 && mealType < MAX_DISHES.length ? MAX_DISHES[mealType] : 1;
-        LinkedHashMap<Long, Double> capacity = new LinkedHashMap<Long, Double>(targets);
-        List<MealPlanPlanner.Pick> picks = new ArrayList<MealPlanPlanner.Pick>();
-
-        if (pinDishIds != null) {
-            for (Long id : pinDishIds) {
-                MealPlanPlanner.Dish d = dishById.get(id);
-                if (d == null) continue;
-                MealPlanPlanner.Pick pk = MealPlanPlanner.evaluate(d, capacity);
-                if (pk == null) continue;
-                picks.add(pk);
-                deductCapacity(capacity, pk);
-            }
-        }
-
-        double totalTarget = 0;
-        for (Double v : targets.values()) totalTarget += v;
-
-        while (picks.size() < maxDishes) {
-            Set<Long> excluded = new HashSet<Long>();
-            if (excludeDishIds != null) excluded.addAll(excludeDishIds);
-            for (MealPlanPlanner.Pick pk : picks) excluded.add(pk.dish.id);
-
-            MealPlanPlanner.Pick pk = MealPlanPlanner.chooseOne(dishes, capacity, pref, excluded);
-            if (pk == null) break;
-            if (!picks.isEmpty()) {
-                // 追加菜的门槛：至少再覆盖 max(25g, 本餐记录的 10%)，且原始分 > 0（不吃亏）
-                if (pk.covered < Math.max(25.0, 0.10 * totalTarget) || pk.raw <= 0) break;
-            }
-            picks.add(pk);
-            deductCapacity(capacity, pk);
-        }
-        return picks;
-    }
-
-    /** 从容量里扣掉一道菜实际用掉的量（扣到 0 为止） */
-    private static void deductCapacity(LinkedHashMap<Long, Double> capacity, MealPlanPlanner.Pick pick) {
-        for (MealPlanPlanner.DishIngredient di : pick.dish.ingredients) {
-            Double cap = capacity.get(di.ingredientId);
-            if (cap == null) continue;
-            double used = pick.scale * di.amount;
-            double left = cap - used;
-            capacity.put(di.ingredientId, left > 0 ? left : 0d);
-        }
-    }
-
     // ------------------------------------------------------------------ 构建
 
-    private MealPlanVO.DishVO buildDishVO(MealPlanPlanner.Pick pick,
-                                          Map<Long, Recipe> recipeMap,
-                                          Map<Long, Ingredient> ingredientMap,
-                                          Map<Long, Double> targets,
-                                          Map<Long, Product> productByIngredient,
-                                          Map<Long, Double> mealDishByIngredient,
-                                          Map<Long, Double> dishTotalByIngredient) {
-        Recipe recipe = recipeMap.get(pick.dish.id);
-        MealPlanVO.DishVO dishVO = new MealPlanVO.DishVO();
-        dishVO.setDishId(pick.dish.id);
-        dishVO.setScale(BigDecimal.valueOf(pick.scale).setScale(2, RoundingMode.HALF_UP));
-        if (recipe != null) {
-            dishVO.setName(recipe.getName());
-            dishVO.setDescription(recipe.getDescription());
-            dishVO.setCuisineType(recipe.getCuisineType());
-            dishVO.setTasteProfile(recipe.getTasteProfile());
-            dishVO.setImage(recipe.getImage());
-            dishVO.setCookingTime(recipe.getCookingTime());
-            dishVO.setDifficulty(recipe.getDifficulty());
-            dishVO.setSteps(parseSteps(recipe.getSteps()));
-        } else {
-            dishVO.setName("菜品 #" + pick.dish.id);
-        }
-
-        double dishCal = 0;
-        StringBuilder matchDesc = new StringBuilder();
-        for (MealPlanPlanner.DishIngredient di : pick.dish.ingredients) {
-            Ingredient ing = ingredientMap.get(di.ingredientId);
-            double grams = round1(di.amount * pick.scale);
-            MealPlanVO.DishIngredientVO iv = new MealPlanVO.DishIngredientVO();
-            iv.setIngredientId(di.ingredientId);
-            iv.setName(ingName(ing, di.ingredientId));
-            iv.setImage(ing == null ? null : ing.getImage());
-            iv.setUnit("克");
-            iv.setBaseGrams(BigDecimal.valueOf(round1(di.amount)));
-            iv.setGrams(BigDecimal.valueOf(grams));
-            double cal = calories(grams, ing);
-            iv.setCalories(BigDecimal.valueOf(round1(cal)));
-            dishCal += cal;
-
-            boolean inTarget = targets.containsKey(di.ingredientId);
-            iv.setInTarget(inTarget);
-            if (inTarget) {
-                double targetG = targets.get(di.ingredientId);
-                iv.setTargetGrams(BigDecimal.valueOf(round1(targetG)));
-                if (matchDesc.length() > 0) matchDesc.append("、");
-                matchDesc.append(iv.getName()).append(" ").append(trimNum(grams)).append("g（记录 ")
-                        .append(trimNum(targetG)).append("g）");
-            }
-            Product p = productByIngredient.get(di.ingredientId);
-            if (p != null) {
-                iv.setProductId(p.getId());
-                iv.setProductName(p.getName());
-            }
-            dishVO.getIngredients().add(iv);
-
-            Double oldMeal = mealDishByIngredient.get(di.ingredientId);
-            mealDishByIngredient.put(di.ingredientId, (oldMeal == null ? 0d : oldMeal) + grams);
-            Double oldAll = dishTotalByIngredient.get(di.ingredientId);
-            dishTotalByIngredient.put(di.ingredientId, (oldAll == null ? 0d : oldAll) + grams);
-        }
-        dishVO.setCalories(BigDecimal.valueOf(round1(dishCal)).setScale(1, RoundingMode.HALF_UP));
-        dishVO.setMatchDesc(matchDesc.length() == 0 ? "本菜食材不在本餐记录内" : "覆盖 " + matchDesc);
-        return dishVO;
+    private static class MealDraft {
+        int mealType;
+        String mealName;
+        List<MealComposer.Ing> records = new ArrayList<MealComposer.Ing>();
+        double targetCalories;
+        List<MealComposer.Dish> aiDishes;
+        /** 换一道时原样保留的其它菜 */
+        List<MealComposer.Dish> keptDishes = new ArrayList<MealComposer.Dish>();
+        /** 扣除保留菜占用后，剩余要重新配的食材（null 表示全新生成） */
+        List<MealComposer.Ing> restRecords;
+        double restCalories;
+        /** 剩余食材不足以再成菜：直接用保留菜 */
+        boolean skipCompose;
     }
 
-    private List<MealPlanVO.CartItemVO> buildCartItems(Map<Long, Double> targetTotalByIngredient,
-                                                       Map<Long, Double> dishTotalByIngredient,
+    /** 换一道：把新算出来的菜（fromIdx 之后）等比缩放，让"保留菜 + 新菜"回到本餐记录热量 */
+    private static void scaleNewDishes(List<MealComposer.Dish> dishes, int fromIdx, double wantCal) {
+        if (wantCal <= 0 || fromIdx >= dishes.size()) return;
+        double total = 0, nonMain = 0, main = 0;
+        for (int i = fromIdx; i < dishes.size(); i++) {
+            for (MealComposer.DishItem it : dishes.get(i).items) {
+                double cal = it.calories();
+                total += cal;
+                if ("main".equals(it.role)) main += cal;
+                else nonMain += cal;
+            }
+        }
+        if (main <= 0 || total <= 0) return;
+        if (Math.abs(total - wantCal) <= wantCal * 0.02) return;
+        double f = (wantCal - nonMain) / main;
+        if (f > 1.35) f = 1.35;
+        if (f < 0.65) f = 0.65;
+        for (int i = fromIdx; i < dishes.size(); i++) {
+            for (MealComposer.DishItem it : dishes.get(i).items) {
+                if ("main".equals(it.role)) it.grams = round1(it.grams * f);
+            }
+        }
+    }
+
+    /**
+     * 换一道：把前端回传的保留菜原样固定，并从本餐记录里扣掉它们占用的主料克数，
+     * 剩下的克数就是"被换掉那道菜"的原料，交给配餐器重新做一道。
+     */
+    private void applyKeepDishes(MealDraft draft, List<MealPlanRequest.KeepDish> keep,
+                                 Map<Long, Ingredient> ingredientMap) {
+        Map<Long, Double> remain = new LinkedHashMap<Long, Double>();
+        for (MealComposer.Ing r : draft.records) remain.put(r.id, r.grams);
+        for (MealPlanRequest.KeepDish kd : keep) {
+            if (kd == null || kd.getName() == null || kd.getName().trim().isEmpty()) continue;
+            if (kd.getItems() == null || kd.getItems().isEmpty()) continue;
+            MealComposer.Dish d = new MealComposer.Dish();
+            d.name = kd.getName().trim();
+            d.recipeId = kd.getRecipeId();
+            d.description = kd.getDescription();
+            d.cuisineType = kd.getCuisineType();
+            d.tasteProfile = kd.getTasteProfile();
+            d.source = kd.getSource() == null || kd.getSource().trim().isEmpty() ? "模板合成" : kd.getSource();
+            if (kd.getSteps() != null) d.steps = new ArrayList<String>(kd.getSteps());
+            for (MealPlanRequest.KeepItem it : kd.getItems()) {
+                if (it == null || it.getIngredientId() == null || it.getGrams() == null || it.getGrams() <= 0) continue;
+                Ingredient ing = ingredientMap.get(it.getIngredientId());
+                if (ing == null) continue;
+                double kcal = ing.getCaloriesPer100g() == null ? 0d : ing.getCaloriesPer100g().doubleValue();
+                MealComposer.Ing ci = new MealComposer.Ing(ing.getId(), ing.getName(), kcal, it.getGrams());
+                String role = it.getRole() == null || it.getRole().trim().isEmpty() ? "main" : it.getRole();
+                d.items.add(new MealComposer.DishItem(ci, it.getGrams(), role));
+                if ("main".equals(role) && remain.containsKey(ci.id)) {
+                    double left = remain.get(ci.id) - it.getGrams();
+                    remain.put(ci.id, left < 1.0 ? 0d : left);
+                }
+            }
+            if (!d.items.isEmpty()) draft.keptDishes.add(d);
+        }
+        if (draft.keptDishes.isEmpty()) return;
+
+        List<MealComposer.Ing> rest = new ArrayList<MealComposer.Ing>();
+        double cal = 0;
+        for (MealComposer.Ing r : draft.records) {
+            double left = remain.containsKey(r.id) ? remain.get(r.id) : r.grams;
+            if (left < 3.0) continue;
+            rest.add(new MealComposer.Ing(r.id, r.name, r.kcalPer100g, round1(left)));
+            cal += r.kcalPer100g * left / 100.0;
+        }
+        draft.restRecords = rest;
+        draft.restCalories = cal;
+        if (rest.isEmpty() || cal < 40.0) draft.skipCompose = true;
+    }
+
+    private List<MealPlanVO.CartItemVO> buildCartItems(Map<Long, Double> globalTotal, Set<Long> recordIngIds,
                                                        Map<Long, Ingredient> ingredientMap,
                                                        Map<Long, Product> productByIngredient) {
-        Set<Long> allIds = new HashSet<Long>();
-        allIds.addAll(targetTotalByIngredient.keySet());
-        allIds.addAll(dishTotalByIngredient.keySet());
-
-        List<MealPlanVO.CartItemVO> items = new ArrayList<MealPlanVO.CartItemVO>();
-        for (Long ingId : allIds) {
-            double dishG = dishTotalByIngredient.containsKey(ingId) ? dishTotalByIngredient.get(ingId) : 0d;
-            double targetG = targetTotalByIngredient.containsKey(ingId) ? targetTotalByIngredient.get(ingId) : 0d;
-            double need;
-            String source;
-            if (targetG > 0) {
-                need = Math.max(dishG, targetG);
-                if (dishG <= EPS) {
-                    source = "direct";
-                } else if (dishG < targetG - EPS) {
-                    source = "dish+direct";
-                } else {
-                    source = "dish";
-                }
-            } else {
-                // 菜谱里的调料等（记录里没有的食材）
-                need = dishG;
-                source = "condiment";
-            }
-            if (need <= EPS) continue;
-
+        List<MealPlanVO.CartItemVO> out = new ArrayList<MealPlanVO.CartItemVO>();
+        for (Map.Entry<Long, Double> e : globalTotal.entrySet()) {
+            long ingId = e.getKey();
+            double need = round1(e.getValue());
+            if (need <= 0) continue;
             Ingredient ing = ingredientMap.get(ingId);
             Product p = productByIngredient.get(ingId);
-            double spec = p != null && p.getWeight() != null && p.getWeight().doubleValue() > 0
-                    ? p.getWeight().doubleValue() : DEFAULT_SPEC_GRAMS;
-            int quantity = (int) Math.ceil(need / spec);
-            if (quantity < 1) quantity = 1;
+            int needInt = (int) Math.ceil(need - 1e-6);
+            int min = p != null && p.getMinGrams() != null && p.getMinGrams() > 0 ? p.getMinGrams() : 100;
+            int step = p != null && p.getStepGrams() != null && p.getStepGrams() > 0 ? p.getStepGrams() : 10;
+            int buy = Math.max(needInt, min);
+            if (step > 1) buy = ((buy + step - 1) / step) * step;
+            BigDecimal pricePer100 = p != null && p.getPrice() != null ? p.getPrice() : BigDecimal.ZERO;
+            BigDecimal subtotal = pricePer100.multiply(BigDecimal.valueOf(buy))
+                    .divide(new BigDecimal(100), 2, RoundingMode.HALF_UP);
 
-            MealPlanVO.CartItemVO item = new MealPlanVO.CartItemVO();
-            item.setIngredientId(ingId);
-            item.setName(ingName(ing, ingId));
-            item.setImage(ing == null ? null : ing.getImage());
-            item.setGrams(BigDecimal.valueOf(round1(need)));
-            item.setSpecGrams(BigDecimal.valueOf(spec).setScale(0, RoundingMode.HALF_UP));
-            item.setQuantity(quantity);
-            item.setSource(source);
-            if (p != null) {
-                item.setProductId(p.getId());
-                item.setProductName(p.getName());
-                BigDecimal price = p.getPrice() == null ? BigDecimal.ZERO : p.getPrice();
-                item.setPrice(price);
-                item.setSubtotal(price.multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP));
-            } else {
-                item.setPrice(BigDecimal.ZERO);
-                item.setSubtotal(BigDecimal.ZERO);
-            }
-            items.add(item);
+            MealPlanVO.CartItemVO ci = new MealPlanVO.CartItemVO();
+            ci.setIngredientId(ingId);
+            ci.setName(ing != null ? ing.getName() : ("食材#" + ingId));
+            ci.setImage(ing == null ? null : ing.getImage());
+            ci.setProductId(p == null ? null : p.getId());
+            ci.setProductName(p == null ? null : p.getName());
+            ci.setNeedGrams(BD(need));
+            ci.setBuyGrams(BD(buy));
+            ci.setMinGrams(min);
+            ci.setStepGrams(step);
+            ci.setMinApplied(needInt < min);
+            ci.setPricePer100g(pricePer100);
+            ci.setSubtotal(subtotal);
+            ci.setSource(recordIngIds.contains(ingId) ? "record" : "added");
+            out.add(ci);
         }
-
-        // 排序：记录食材在前（按需求量降序），调料在后
-        Collections.sort(items, new Comparator<MealPlanVO.CartItemVO>() {
-            @Override
-            public int compare(MealPlanVO.CartItemVO a, MealPlanVO.CartItemVO b) {
-                boolean aCond = "condiment".equals(a.getSource());
-                boolean bCond = "condiment".equals(b.getSource());
-                if (aCond != bCond) return aCond ? 1 : -1;
-                int c = b.getGrams().compareTo(a.getGrams());
-                if (c != 0) return c;
-                return Long.compare(a.getIngredientId(), b.getIngredientId());
-            }
-        });
-        return items;
+        return out;
     }
 
-    // ------------------------------------------------------------------ 数据加载
+    private MealPlanVO.PrefVO buildPrefVO(MealComposer.Pref pref, UserPreference entity, String prefText) {
+        MealPlanVO.PrefVO p = new MealPlanVO.PrefVO();
+        p.setCuisines(new ArrayList<String>(pref.cuisines));
+        p.setTastes(new ArrayList<String>(pref.tastes));
+        p.setAvoidIngredients(new ArrayList<String>(pref.avoid));
+        p.setHealthGoal(entity == null ? null : entity.getHealthGoal());
+        p.setDailyCalorieTarget(entity == null ? null : entity.getDailyCalorieTarget());
+        p.setPreferenceText(prefText);
+        return p;
+    }
 
-    private List<MealPlanPlanner.Dish> loadDishes() {
-        List<Recipe> recipes = recipeMapper.selectList(new LambdaQueryWrapper<Recipe>()
-                .eq(Recipe::getStatus, 1));
-        if (recipes == null || recipes.isEmpty()) return Collections.emptyList();
-
-        List<Long> recipeIds = new ArrayList<Long>();
-        for (Recipe r : recipes) recipeIds.add(r.getId());
-
-        List<RecipeIngredient> rows = recipeIngredientMapper.selectList(new LambdaQueryWrapper<RecipeIngredient>()
-                .in(RecipeIngredient::getRecipeId, recipeIds));
-        Map<Long, List<MealPlanPlanner.DishIngredient>> byRecipe = new HashMap<Long, List<MealPlanPlanner.DishIngredient>>();
-        if (rows != null) {
-            for (RecipeIngredient ri : rows) {
-                if (ri.getRecipeId() == null || ri.getIngredientId() == null || ri.getAmount() == null) continue;
-                double amount = ri.getAmount().doubleValue();
-                if (amount <= 0) continue;
-                List<MealPlanPlanner.DishIngredient> list = byRecipe.get(ri.getRecipeId());
-                if (list == null) {
-                    list = new ArrayList<MealPlanPlanner.DishIngredient>();
-                    byRecipe.put(ri.getRecipeId(), list);
-                }
-                list.add(new MealPlanPlanner.DishIngredient(ri.getIngredientId(), amount));
-            }
+    private MealComposer.Pref buildComposerPref(UserPreference entity) {
+        MealComposer.Pref pref = new MealComposer.Pref();
+        if (entity == null) return pref;
+        pref.cuisines = clean(VectorIndexService.splitJsonArray(entity.getCuisinePreference()));
+        pref.tastes = clean(VectorIndexService.splitJsonArray(entity.getTastePreference()));
+        List<String> avoidRaw = VectorIndexService.splitJsonArray(entity.getAvoidIngredients());
+        for (String a : avoidRaw) {
+            if (a == null || a.trim().isEmpty()) continue;
+            pref.avoid.add(a.startsWith("!") ? a.substring(1) : a);
         }
+        pref.healthGoal = entity.getHealthGoal();
+        return pref;
+    }
 
-        List<MealPlanPlanner.Dish> dishes = new ArrayList<MealPlanPlanner.Dish>();
+    private static List<String> clean(List<String> raw) {
+        List<String> out = new ArrayList<String>();
+        for (String s : raw) {
+            if (s == null) continue;
+            if (s.startsWith("!")) continue; // dislike 口味不进"喜欢"
+            out.add(s);
+        }
+        return out;
+    }
+
+    private List<MealComposer.LibraryDish> loadLibrary(Map<Long, Ingredient> ingredientMap) {
+        List<Recipe> recipes = recipeMapper.selectList(new LambdaQueryWrapper<Recipe>().eq(Recipe::getStatus, 1));
+        Map<Long, List<RecipeIngredient>> riByRecipe = new HashMap<Long, List<RecipeIngredient>>();
+        for (RecipeIngredient ri : recipeIngredientMapper.selectList(null)) {
+            List<RecipeIngredient> list = riByRecipe.get(ri.getRecipeId());
+            if (list == null) {
+                list = new ArrayList<RecipeIngredient>();
+                riByRecipe.put(ri.getRecipeId(), list);
+            }
+            list.add(ri);
+        }
+        List<MealComposer.LibraryDish> out = new ArrayList<MealComposer.LibraryDish>();
         for (Recipe r : recipes) {
-            List<MealPlanPlanner.DishIngredient> list = byRecipe.get(r.getId());
-            if (list == null || list.isEmpty()) continue;
-            dishes.add(new MealPlanPlanner.Dish(r.getId(), r.getCuisineType(), r.getTasteProfile(), list));
+            MealComposer.LibraryDish ld = new MealComposer.LibraryDish();
+            ld.id = r.getId();
+            ld.name = r.getName();
+            ld.description = r.getDescription();
+            ld.cuisineType = r.getCuisineType();
+            ld.tasteProfile = r.getTasteProfile();
+            ld.steps = parseSteps(r.getSteps());
+            List<RecipeIngredient> list = riByRecipe.get(r.getId());
+            if (list != null) {
+                for (RecipeIngredient ri : list) {
+                    Ingredient ing = ingredientMap.get(ri.getIngredientId());
+                    if (ing == null) continue;
+                    if (MealComposer.SEASONING.contains(ing.getName())) continue;
+                    ld.mainIngIds.add(ri.getIngredientId());
+                }
+            }
+            if (!ld.mainIngIds.isEmpty()) out.add(ld);
         }
-        return dishes;
-    }
-
-    private Map<Long, Recipe> loadRecipes() {
-        Map<Long, Recipe> map = new HashMap<Long, Recipe>();
-        List<Recipe> list = recipeMapper.selectList(new LambdaQueryWrapper<Recipe>().eq(Recipe::getStatus, 1));
-        if (list != null) {
-            for (Recipe r : list) map.put(r.getId(), r);
-        }
-        return map;
+        return out;
     }
 
     private Map<Long, Product> loadProductsByIngredient() {
         Map<Long, Product> map = new HashMap<Long, Product>();
-        List<Product> list = productQueryMapper.selectList(new LambdaQueryWrapper<Product>()
-                .eq(Product::getStatus, 1).isNotNull(Product::getIngredientId));
-        if (list != null) {
-            for (Product p : list) map.put(p.getIngredientId(), p);
+        for (Product p : productQueryMapper.selectList(null)) {
+            if (p.getIngredientId() != null && (p.getStatus() == null || p.getStatus() == 1)) {
+                map.put(p.getIngredientId(), p);
+            }
         }
         return map;
     }
 
-    // ------------------------------------------------------------------ 工具
-
-    private MealPlanPlanner.Pref buildPlannerPref(UserPreference pref, Map<Long, Ingredient> ingredientMap) {
-        if (pref == null) return new MealPlanPlanner.Pref(null, null, null);
-        Set<String> cuisines = new HashSet<String>(parseStringList(pref.getCuisinePreference()));
-        Set<String> tastes = new HashSet<String>(parseStringList(pref.getTastePreference()));
-        Set<Long> avoid = new HashSet<Long>();
-        for (String name : parseStringList(pref.getAvoidIngredients())) {
-            for (Ingredient ing : ingredientMap.values()) {
-                if (ing.getName() != null && ing.getName().equals(name)) {
-                    avoid.add(ing.getId());
-                }
-            }
+    private static String cacheKey(LlmMealPlanner.Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(ctx.mealType).append('|');
+        for (MealComposer.Ing r : ctx.records) {
+            sb.append(r.id).append(':').append(round1(r.grams)).append(',');
         }
-        return new MealPlanPlanner.Pref(cuisines, tastes, avoid);
+        sb.append('|').append(ctx.pref.cuisines).append('|').append(ctx.pref.tastes).append('|')
+                .append(ctx.pref.avoid).append('|').append(ctx.pref.healthGoal)
+                .append('|').append(ctx.excludeNames).append('|').append(ctx.keepDishNames);
+        return DigestUtil.md5Hex(sb.toString());
     }
 
-    private MealPlanVO.PrefVO buildPrefVO(UserPreference pref) {
-        MealPlanVO.PrefVO pv = new MealPlanVO.PrefVO();
-        if (pref == null) return pv;
-        pv.setCuisines(parseStringList(pref.getCuisinePreference()));
-        pv.setTastes(parseStringList(pref.getTastePreference()));
-        pv.setAvoidIngredients(parseStringList(pref.getAvoidIngredients()));
-        pv.setHealthGoal(pref.getHealthGoal());
-        pv.setDailyCalorieTarget(pref.getDailyCalorieTarget());
-        return pv;
-    }
-
-    /** 偏好字段是 JSON 数组字符串，容错中文逗号/顿号分隔 */
-    static List<String> parseStringList(String raw) {
-        List<String> result = new ArrayList<String>();
-        if (raw == null) return result;
-        String s = raw.trim();
-        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return result;
+    private static List<String> parseSteps(String steps) {
+        List<String> out = new ArrayList<String>();
+        if (steps == null || steps.trim().isEmpty()) return out;
+        String s = steps.trim();
         if (s.startsWith("[")) {
             try {
                 JSONArray arr = JSONUtil.parseArray(s);
-                for (Object o : arr) {
-                    if (o != null && !o.toString().trim().isEmpty()) result.add(o.toString().trim());
+                for (int i = 0; i < arr.size(); i++) {
+                    String step = arr.getStr(i);
+                    if (step != null && !step.trim().isEmpty()) out.add(step.trim());
                 }
-                return result;
+                return out;
             } catch (Exception ignore) {
-                // 落到分隔符解析
             }
         }
-        for (String part : s.replace("，", ",").replace("、", ",").split(",")) {
-            String p = part.replace("\"", "").trim();
-            if (!p.isEmpty()) result.add(p);
+        for (String part : s.split("\\r?\\n|；|;")) {
+            if (!part.trim().isEmpty()) out.add(part.trim());
         }
-        return result;
-    }
-
-    static List<String> parseSteps(String steps) {
-        List<String> list = new ArrayList<String>();
-        if (steps == null || steps.trim().isEmpty()) return list;
-        try {
-            JSONArray arr = JSONUtil.parseArray(steps);
-            for (Object o : arr) {
-                if (o != null && !o.toString().trim().isEmpty()) list.add(o.toString());
-            }
-        } catch (Exception ignore) {
-            list.add(steps);
-        }
-        return list;
+        return out;
     }
 
     private static LocalDate parseDate(String raw) {
@@ -621,27 +742,11 @@ public class MealPlanServiceImpl implements MealPlanService {
         }
     }
 
-    private static String ingName(Ingredient ing, long id) {
-        return ing != null && ing.getName() != null ? ing.getName() : ("食材#" + id);
-    }
-
-    /** 克数 → 热量（千卡）：grams / 100 * caloriesPer100g */
-    private static double calories(double grams, Ingredient ing) {
-        if (ing == null || ing.getCaloriesPer100g() == null) return 0;
-        return grams / 100.0 * ing.getCaloriesPer100g().doubleValue();
-    }
-
-    private static BigDecimal pct(double part, double total) {
-        if (total <= 0) return BigDecimal.ZERO;
-        return BigDecimal.valueOf(part / total * 100.0).setScale(1, RoundingMode.HALF_UP);
-    }
-
     private static double round1(double v) {
-        return Math.round(v * 10.0) / 10.0;
+        return Math.round(v * 10d) / 10d;
     }
 
-    private static String trimNum(double v) {
-        if (Math.abs(v - Math.rint(v)) < 1e-6) return String.valueOf((long) Math.rint(v));
-        return String.valueOf(round1(v));
+    private static BigDecimal BD(double v) {
+        return BigDecimal.valueOf(v).setScale(1, RoundingMode.HALF_UP);
     }
 }

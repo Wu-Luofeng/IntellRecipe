@@ -56,3 +56,10 @@ logging:
       max-file-size: 100MB
       max-history: 7
       total-size-cap: 1GB
+# 智能配餐：LLM + 向量库（Qdrant）
+intellrecipe:
+  llm:
+    meal-plan-enabled: true
+  vector:
+    qdrant-url: ${QDRANT_URL:http://127.0.0.1:6333}
+    qdrant-enabled: true

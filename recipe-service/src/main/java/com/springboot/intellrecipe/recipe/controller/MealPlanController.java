@@ -12,14 +12,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * 智能食谱规划接口（走 /recipe/** 登录拦截）。
  * <ul>
- *   <li>POST /recipe/meal-plan/generate —— 按当天饮食记录生成整日食谱</li>
- *   <li>POST /recipe/meal-plan/replace  —— 单道菜不满意，换一道（排除该餐已试过的菜）</li>
+ *   <li>POST /recipe/meal-plan/generate —— 按当天饮食记录生成整日食谱（AI 优先，模板兜底）</li>
+ *   <li>POST /recipe/meal-plan/replace  —— 某道菜不满意，排除该餐已试过的菜名后重新配这一餐</li>
  * </ul>
  */
 @RestController
@@ -49,10 +47,6 @@ public class MealPlanController {
             return Result.fail("缺少餐次 mealType");
         }
         try {
-            if (request.getExcludeDishIds() == null) {
-                request.setExcludeDishIds(new ArrayList<Long>());
-            }
-            List<Long> excluded = request.getExcludeDishIds();
             return Result.ok(mealPlanService.generate(user.getId(), request));
         } catch (Exception e) {
             return Result.fail("换菜失败: " + e.getMessage());

@@ -45,7 +45,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if v:
                 req.add_header(h, v)
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 data = r.read()
                 self.send_response(r.status)
                 for k, v in r.headers.items():

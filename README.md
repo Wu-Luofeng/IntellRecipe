@@ -14,6 +14,8 @@
 | 缓存 | Redis | 6.2 |
 | 搜索引擎 | Elasticsearch | 7.17.24 |
 | 消息队列 | RabbitMQ | 3.13 |
+| 向量数据库 | Qdrant | v1.12.4 |
+| 大模型 | DeepSeek Chat API（`deepseek-chat`） | — |
 | 网关 | Spring Cloud Gateway | — |
 | 反向代理 | Nginx | 1.18.0 |
 | JDK | Java | 1.8 |
@@ -85,15 +87,29 @@ IntellRecipe/
 - 后台管理：食材/商家/商品的增删改查（含缓存自动清理）
 
 ### 4. 智能食谱规划（毕业设计核心功能）
-- **记录 → 食谱 → 下单一体化**：读取当天 `diet_log`（精确到克）→ 早/午/晚各配菜（1/2/2 道）→ 热量核算 → 采购清单 → 一键加购
-- **配比计算**：每道菜来自 `recipe` 表，用量按 `recipe_ingredient` 的标准份配比 × 缩放倍数换算；
-  `MealPlanPlanner` 以「菜谱覆盖的记录克数 − 0.6×超出量」为目标做一维缩放搜索，口味偏好最多占 15% 权重（忌口为硬过滤）
-- **克数几乎一致**：菜谱没覆盖 / 覆盖不足的记录食材，按记录克数「直采补足」，采购总量 = 记录量（仅允许 ≤5g 或 3% 的容差）
-- **单菜置换**：`POST /recipe/meal-plan/replace` 固定其它菜（`pinDishIds`），只重选一道（`excludeDishIds`）
-- **平台自营商城**：`product.ingredient_id` 唯一约束保证「一食材一商品」，100g/份，购物数量 = ⌈克数 / 100⌉
-- **Agent 工具**：`agent-service` 的 `plan_daily_meals` 工具直接调用该接口，模型只复述结果不算克数
-- 迁移脚本：`docker/mysql/init/zz_20261230_platform_mall.sql`（平台自营）、`zz_20261231_recipe_expand.sql`（菜谱扩充）
+- **记录 → 食谱 → 按克下单一体化**：读取当天 `diet_log`（精确到克）→ 早/午/晚各配菜 → 热量配平 → 按克采购清单 → 一键加入购物车
+- **口味偏好向量库（Qdrant）**：`preference_memory`（每用户一条口味偏好文本向量）+ `dish_profile`（24 道菜画像向量）；
+  256 维特征哈希 embedding（字符 unigram/bigram + 餐饮领域同义词扩展，确定、离线），配餐时用偏好文本召回同口味菜品，
+  菜品卡片显示「口味匹配 N%」；Qdrant 掉线自动降级为进程内内存向量暴力检索（双写镜像）
+- **DeepSeek 智能配餐**：每餐一条 prompt（记录食材/热量目标/口味偏好/向量召回参考菜/排除与保留菜名/食材 id 清单），
+  **模型只做创意，克数与热量由服务端校验配平**：食材 id 合法且非忌口、记录食材用量 70%~115%、辅料不喧宾夺主、
+  热量偏离 >6% 等比缩放、缩放后仍超 ±9% 或越界即判定不合法 → 回退模板合成
+- **确定性模板合成（`MealComposer`，兜底 / `useAi=false`）**：按记录食材种类拆 1~3 道菜；
+  同一主料（优先肉/蛋豆）按克数拆到多道菜；其余食材按热量分配给当前较少的菜；
+  每道菜加 1 种低热辅料（预算 ≤ 本菜 10%）、按口味配少量调料；主料配平系数把方案热量拉回记录热量；
+  菜名/做法/步骤自动生成（「猪肉炒豆芽」「番茄鸡蛋面」）；优先复用菜谱库中食材吻合的菜
+- **单菜置换只换一道**：`POST /recipe/meal-plan/replace` 回传 `keepDishes`（其它菜原样明细）→ 服务端固定保留菜、
+  扣掉其占用的记录食材克数，只用剩余食材重算 1 道（AI 或模板），并整体缩放新菜让本餐热量回到记录值；其它餐次缓存命中不变
+- **菜市场按克购买**：`product.price` = 元/100g、`stock/lock_stock` 以克计，新增 `product.min_grams`（猪肉/牛腩/鸡翅中/虾仁/大米/挂面/水饺 200g，
+  调料与干木耳 20g，其余 100g）与 `product.step_grams=10`；`cart.grams`、`trade_order_item.grams`；
+  加购 `POST /cart/add {productId, grams}` 不足最低起购补足到起购、累加后按 10g 取整；`PUT /cart/grams/{id}?grams=` 改克数；
+  订单锁库存/扣减/回滚全部按克
+- **按克采购清单**：每项给出需买克数 `needGrams`、最低起购/步长归一后的实买克数 `buyGrams`（`minApplied` 标记触发起购）、
+  按克小计与总价；前端「智能食谱」页（`meal-plan.html`）可查看三餐配比与做法、逐道换菜、修改口味偏好（写入向量库）、一键按克加购
+- **迁移脚本**：`docker/mysql/init/zz_20261230_platform_mall.sql`（平台自营一食材一 SKU）、
+  `zz_20261231_recipe_expand.sql`（菜谱扩充到 24 道）、`zz_20261231_market_by_gram.sql`（按克称重：min_grams/step_grams/grams、库存×100）
   —— 线上已有库需手动执行一次（新装容器会自动执行）
+- **Agent 工具**：`agent-service` 的 `plan_daily_meals` 工具直接调用该接口，模型只复述结果不算克数
 
 ## 数据库设计
 
@@ -176,6 +192,9 @@ bash deploy/06-verify.sh
 | `ITEM_ELASTICSEARCH_ENABLED` | 是否启用 ES（`false` 时降级为 MySQL 搜索） |
 | `ALIYUN_SMS_ACCESS_KEY_ID` / `ALIYUN_SMS_ACCESS_KEY_SECRET` | 阿里云短信密钥 |
 | `ALIYUN_SMS_SIGN_NAME` / `ALIYUN_SMS_TEMPLATE_CODE` | 短信签名与模板 |
+| `DEEPSEEK_API_KEY` | DeepSeek API Key（recipe-service 的 AI 配餐，不配置则自动走模板合成） |
+| `QDRANT_URL` | Qdrant 地址，如 `http://127.0.0.1:6333`（对应 `intellrecipe.vector.qdrant-url`；不可用时降级内存向量） |
+| `QDRANT_ENABLED` | 是否启用 Qdrant，默认 `true`（`intellrecipe.vector.qdrant-enabled`） |
 
 ## 架构概览
 
@@ -191,8 +210,8 @@ Gateway (10010) ── 路由分发 + 负载均衡
   ├──► user-service (8081)
   ├──► item-service (8082) ──► Elasticsearch
   ├──► voucher-service (8083) ──► RabbitMQ
-  └──► diet-service
-         │
+  └──► recipe-service (8085) ──► Qdrant (6333, 向量召回)
+         │                    └──► DeepSeek API (AI 配餐，不可用回退模板合成)
          ▼
   MySQL (3307) / Redis (6379) / Nacos (8848)
 ```

@@ -225,19 +225,23 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
             if (product.getStatus() == null || product.getStatus() != 1) {
                 throw new RuntimeException("商品已下架：" + product.getName());
             }
+            // 菜市场模式：库存按克计，锁库存锁的是克数；小计 = 元/100g * 克数 / 100。
             // 锁库存：与订单落库在同一个事务里，抛异常则整单回滚（已锁的一并归还）。
             // 用带条件的 UPDATE 而不是"先查 stock 再扣"，两步之间就是超卖窗口。
-            if (!productService.lockStock(product.getId(), cart.getQuantity())) {
+            int grams = cart.getGrams() != null ? cart.getGrams()
+                    : (cart.getQuantity() == null ? 100 : cart.getQuantity() * 100);
+            if (!productService.lockStock(product.getId(), grams)) {
                 throw new RuntimeException("商品库存不足：" + product.getName());
             }
             BigDecimal price = product.getPrice().setScale(2, RoundingMode.HALF_UP);
-            BigDecimal subtotal = price.multiply(new BigDecimal(cart.getQuantity()))
-                    .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal subtotal = price.multiply(new BigDecimal(grams))
+                    .divide(new BigDecimal(100), 2, RoundingMode.HALF_UP);
             total = total.add(subtotal);
             items.add(new TradeOrderItem().setMerchantId(cart.getMerchantId())
                     .setProductId(product.getId()).setProductName(product.getName())
                     .setProductImage(product.getImage()).setPrice(price)
-                    .setQuantity(cart.getQuantity()).setSubtotal(subtotal));
+                    .setQuantity(cart.getQuantity() == null ? Math.max(1, (grams + 99) / 100) : cart.getQuantity())
+                    .setGrams(grams).setSubtotal(subtotal));
         }
         total = total.setScale(2, RoundingMode.HALF_UP);
 
@@ -429,9 +433,11 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
     private void releaseStockOfOrder(String orderNo) {
         try {
             for (TradeOrderItem item : itemsOfOrder(orderNo)) {
-                if (!productService.releaseStock(item.getProductId(), item.getQuantity())) {
+                int grams = item.getGrams() != null ? item.getGrams()
+                        : (item.getQuantity() == null ? 100 : item.getQuantity() * 100);
+                if (!productService.releaseStock(item.getProductId(), grams)) {
                     log.warn("[库存] 归还未命中，可能已归还或该商品已被物理删除。orderNo={}, productId={}, qty={}",
-                            orderNo, item.getProductId(), item.getQuantity());
+                            orderNo, item.getProductId(), grams);
                 }
             }
         } catch (Exception e) {
@@ -447,9 +453,11 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
     private void confirmStockOfOrder(String orderNo) {
         try {
             for (TradeOrderItem item : itemsOfOrder(orderNo)) {
-                if (!productService.confirmStock(item.getProductId(), item.getQuantity())) {
+                int grams = item.getGrams() != null ? item.getGrams()
+                        : (item.getQuantity() == null ? 100 : item.getQuantity() * 100);
+                if (!productService.confirmStock(item.getProductId(), grams)) {
                     log.warn("[库存] 扣减未命中。orderNo={}, productId={}, qty={}",
-                            orderNo, item.getProductId(), item.getQuantity());
+                            orderNo, item.getProductId(), grams);
                 }
             }
         } catch (Exception e) {

@@ -99,12 +99,18 @@
               <div class="cart-info">
                 <div class="cart-name">{{ item.productName }}</div>
                 <div class="cart-price-row">
-                  <span class="cart-price">{{ formatPrice(item.productPrice) }}</span>
+                  <span>
+                    <span class="cart-price">{{ formatPrice(item.productPrice) }}</span>
+                    <span v-if="item.grams != null" style="font-size:11px;color:var(--text-sub)">/100g</span>
+                  </span>
                   <div class="cart-qty">
                     <div class="qty-btn" @click="changeQty(item, -1)">−</div>
-                    <div class="qty-num">{{ item.quantity }}</div>
+                    <div class="qty-num" style="min-width:52px">{{ item.grams != null ? (item.grams + 'g') : item.quantity }}</div>
                     <div class="qty-btn" @click="changeQty(item, 1)">+</div>
                   </div>
+                </div>
+                <div v-if="item.grams != null" style="font-size:11px;color:var(--text-hint);margin-top:4px">
+                  按克称重 · 最低起购 {{ item.minGrams || 100 }}g · 小计 ￥{{ formatPrice(item.subtotal) }}
                 </div>
               </div>
             </div>
@@ -241,6 +247,27 @@
           }
         },
         async changeQty(item, delta) {
+          // 菜市场模式：按克调整（步长 50g，不低于最低起购）
+          if (item.grams != null) {
+            const step = 50;
+            const min = item.minGrams || 100;
+            let newGrams = Number(item.grams) + delta * step;
+            if (newGrams < min) {
+              if (delta < 0) return;
+              newGrams = min;
+            }
+            try {
+              await axios.put(`/api/cart/grams/${item.id}?grams=${newGrams}`);
+              item.grams = newGrams;
+              item.quantity = Math.max(1, Math.ceil(newGrams / 100));
+              if (item.productPrice != null) {
+                item.subtotal = Math.round(Number(item.productPrice) * newGrams) / 100;
+              }
+            } catch (e) {
+              Utils.toast('修改克数失败');
+            }
+            return;
+          }
           const newQty = item.quantity + delta;
           if (newQty < 1) return;
           try {

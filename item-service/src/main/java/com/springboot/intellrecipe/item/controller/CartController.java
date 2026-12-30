@@ -21,12 +21,12 @@ public class CartController {
      * 添加商品到购物车
      */
     @PostMapping("/add")
-    public Result<Void> addToCart(@RequestBody AddCartDTO dto) {
+    public Result<Integer> addToCart(@RequestBody AddCartDTO dto) {
         UserDTO user = UserHolder.getUser();
         if (user == null) return Result.fail("请先登录");
         try {
-            cartService.addToCart(user.getId(), dto.getProductId(), dto.getQuantity());
-            return Result.ok();
+            int added = cartService.addToCart(user.getId(), dto.getProductId(), dto.getQuantity(), dto.getGrams());
+            return Result.ok(added);
         } catch (RuntimeException e) {
             return Result.fail(e.getMessage());
         }
@@ -51,6 +51,21 @@ public class CartController {
         if (user == null) return Result.fail("请先登录");
         try {
             cartService.updateQuantity(user.getId(), id, quantity);
+            return Result.ok();
+        } catch (RuntimeException e) {
+            return Result.fail(e.getMessage());
+        }
+    }
+
+    /**
+     * 修改购物车商品克数（菜市场模式，最低起购/步长在服务端校验）
+     */
+    @PutMapping("/grams/{id}")
+    public Result<Void> updateGrams(@PathVariable Long id, @RequestParam Integer grams) {
+        UserDTO user = UserHolder.getUser();
+        if (user == null) return Result.fail("请先登录");
+        try {
+            cartService.updateGrams(user.getId(), id, grams);
             return Result.ok();
         } catch (RuntimeException e) {
             return Result.fail(e.getMessage());

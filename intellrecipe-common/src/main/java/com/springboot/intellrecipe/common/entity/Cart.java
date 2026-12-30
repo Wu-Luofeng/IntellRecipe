@@ -36,6 +36,9 @@ public class Cart implements Serializable {
 
     private Integer quantity;
 
+    /** 购买克数（菜市场模式）；NULL 表示旧的按份购买 */
+    private Integer grams;
+
     private Integer selected;
 
     private LocalDateTime createTime;

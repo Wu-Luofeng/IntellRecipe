@@ -39,6 +39,12 @@ public class Product implements Serializable {
 
     private BigDecimal weight;
 
+    /** 最低起购克数（菜市场模式：如猪肉 200g、蔬菜 100g、调味料 20g） */
+    private Integer minGrams;
+
+    /** 称重步长（克）：购买克数向上取整到步长 */
+    private Integer stepGrams;
+
     private String unit;
 
     private Integer status;

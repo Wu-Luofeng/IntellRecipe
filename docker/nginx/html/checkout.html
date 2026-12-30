@@ -113,9 +113,9 @@
         <img class="thumb" :src="it.productImage || ''" @error="$event.target.style.display='none'">
         <div class="info">
           <div>{{ it.productName }}</div>
-          <div class="sub">￥{{ money(it.productPrice) }} × {{ it.quantity }}</div>
+          <div class="sub">{{ it.grams != null ? ('￥' + money(it.productPrice) + '/100g × ' + it.grams + 'g') : ('￥' + money(it.productPrice) + ' × ' + it.quantity) }}</div>
         </div>
-        <div class="price">￥{{ money(Number(it.productPrice) * it.quantity) }}</div>
+        <div class="price">￥{{ money(lineAmount(it)) }}</div>
       </div>
     </div>
 
@@ -171,7 +171,7 @@
           return it ? it.v.title : '';
         },
         total() {
-          return this.groups.reduce((s, g) => s + g.items.reduce((x, i) => x + Number(i.productPrice) * i.quantity, 0), 0);
+          return this.groups.reduce((s, g) => s + g.items.reduce((x, i) => x + this.lineAmount(i), 0), 0);
         },
         discount() {
           const it = this.voucherList.find(x => String(x.v.orderId) === String(this.chosenVoucher));
@@ -221,8 +221,12 @@
         onVoucherChange(changed) {
           this.groups.forEach(g => { if (g !== changed) g.chosen = ''; }); // 整单最多一张券
         },
+        lineAmount(it) {
+          if (it.grams != null) return Number(it.productPrice) * Number(it.grams) / 100;
+          return Number(it.productPrice) * Number(it.quantity);
+        },
         canUse(g, v) {
-          const gTotal = g.items.reduce((x, i) => x + Number(i.productPrice) * i.quantity, 0);
+          const gTotal = g.items.reduce((x, i) => x + this.lineAmount(i), 0);
           return !(v.actualValue > 0 && (gTotal * 100) < Number(v.actualValue));
         },
         canUseV(it) {
@@ -240,7 +244,7 @@
         goPick() {
           const groups = (this.groups || []).map(g => ({
             merchantId: g.merchantId,
-            subtotal: g.items.reduce((x, i) => x + Number(i.productPrice) * i.quantity, 0),
+            subtotal: g.items.reduce((x, i) => x + this.lineAmount(i), 0),
           }));
           sessionStorage.setItem('checkoutSummary', JSON.stringify({ groups }));
           location.href = 'voucher-pick.html';

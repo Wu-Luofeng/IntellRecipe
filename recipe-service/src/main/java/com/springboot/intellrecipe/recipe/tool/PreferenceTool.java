@@ -6,15 +6,20 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.springboot.intellrecipe.recipe.entity.UserPreference;
 import com.springboot.intellrecipe.recipe.mapper.UserPreferenceMapper;
+import com.springboot.intellrecipe.recipe.vector.VectorIndexService;
 import org.springframework.stereotype.Component;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Resource;
 
+@Slf4j
 @Component
 public class PreferenceTool implements Tool {
 
     @Resource
     private UserPreferenceMapper userPreferenceMapper;
+    @Resource
+    private VectorIndexService vectorIndexService;
 
     @Override
     public String getName() {
@@ -120,7 +125,12 @@ public class PreferenceTool implements Tool {
         } else {
             userPreferenceMapper.updateById(pref);
         }
-        
+        // 同步更新向量库中的"口味偏好记忆"
+        try {
+            vectorIndexService.upsertPreference(userId, pref);
+        } catch (Exception e) {
+            log.warn("偏好向量写入失败（不影响偏好保存）: {}", e.getMessage());
+        }
         return "偏好已保存";
     }
 }
