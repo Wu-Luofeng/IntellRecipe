@@ -26,6 +26,9 @@ public class Product implements Serializable {
 
     private Long merchantId;
 
+    /** 对应食材 ID（平台自营模式：一个食材恰好一个商品，由 uk_product_ingredient 约束） */
+    private Long ingredientId;
+
     private String name;
 
     private BigDecimal price;

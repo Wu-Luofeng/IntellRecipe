@@ -23,6 +23,10 @@
     }
     .top-bar .back-btn { width: 32px; height: 32px; cursor: pointer; flex-shrink: 0; }
     .top-bar h1 { flex: 1; font-size: 17px; font-weight: 600; margin: 0; }
+    .top-bar .plan-entry {
+      font-size: 12px; background: rgba(255,255,255,.22); color: #fff;
+      padding: 4px 10px; border-radius: 14px; cursor: pointer; white-space: nowrap;
+    }
 
     /* 热量环 */
     .calorie-ring-card {
@@ -201,6 +205,7 @@
       <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
     </svg>
     <h1>今日食谱</h1>
+    <div class="plan-entry" @click="goMealPlan">智能食谱 ›</div>
     <div style="font-size:13px;opacity:.85">{{ todayLabel }}</div>
   </div>
 
@@ -431,6 +436,9 @@ new Vue({
     mealCount(mealId) {
       if (mealId === -1) return this.entries.length;
       return this.entries.filter(e => e.mealType === mealId).length;
+    },
+    goMealPlan() {
+      window.location.href = 'meal-plan.html';
     },
     async loadToday() {
       this.loading = true;

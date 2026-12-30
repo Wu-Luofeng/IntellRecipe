@@ -31,6 +31,7 @@ api:
     today_diet: "/diet/today"                   # 已存在
     user_preference: "/recipe/agent/preference" # 计划新增：GET 用户饮食偏好（token 鉴权）
     recipes_search: "/recipe/agent/recipes"     # 计划新增：GET 菜品条件查询（keyword/cuisine/taste/maxCalories/minProtein/limit）
+    meal_plan: "/recipe/meal-plan/generate"     # 新增：POST 按当天饮食记录生成一日食谱（MealPlanPlanner）
 
 agent:
   max_iterations: 6          # ReAct 单轮最大工具调用次数

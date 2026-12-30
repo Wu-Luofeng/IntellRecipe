@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>智能食谱 - IntellRecipe</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/theme.css">
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/vue@2/dist/vue.min.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/request.js"></script>
+  <style>
+    body { background: var(--bg); }
+    [v-cloak] { display: none; }
+
+    .top-bar {
+      position: sticky; top: 0; z-index: 100;
+      background: linear-gradient(135deg, var(--primary) 0%, #4dd9ac 100%);
+      padding: 12px 16px;
+      display: flex; align-items: center; gap: 10px;
+      color: #fff;
+    }
+    .top-bar .back-btn { width: 30px; height: 30px; cursor: pointer; flex-shrink: 0; }
+    .top-bar h1 { flex: 1; font-size: 17px; font-weight: 600; margin: 0; }
+    .top-bar .date-chip {
+      font-size: 12px; background: rgba(255,255,255,.22);
+      padding: 3px 10px; border-radius: 12px;
+    }
+
+    .state-box { text-align: center; color: var(--text-sub); padding: 60px 24px; font-size: 14px; }
+    .empty-box {
+      margin: 40px 16px; padding: 32px 20px; background: #fff; border-radius: 16px;
+      text-align: center; box-shadow: var(--shadow-sm);
+    }
+    .empty-box p { color: var(--text-sub); font-size: 14px; line-height: 1.7; margin-bottom: 18px; }
+    .empty-box button {
+      border: none; border-radius: 22px; background: var(--primary); color: #fff;
+      font-size: 14px; padding: 10px 26px; cursor: pointer;
+    }
+
+    /* 概览 */
+    .overview-card {
+      margin: 14px 14px 4px; background: #fff; border-radius: 16px;
+      box-shadow: var(--shadow-sm); padding: 16px;
+    }
+    .ov-title { font-size: 14px; font-weight: 600; color: var(--text-main); margin-bottom: 12px; }
+    .ov-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .ov-item { display: flex; flex-direction: column; align-items: center; }
+    .ov-val { font-size: 17px; font-weight: 700; color: var(--primary); line-height: 1.3; }
+    .ov-lbl { font-size: 11px; color: var(--text-hint); margin-top: 2px; text-align: center; }
+    .ov-sub { font-size: 12px; color: var(--text-sub); margin-top: 12px; line-height: 1.6; }
+    .pref-line {
+      margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+      font-size: 12px; color: var(--text-sub);
+    }
+    .pref-line b { color: var(--primary-dark); font-weight: 600; }
+
+    /* 餐次卡片 */
+    .meal-card {
+      margin: 12px 14px; background: #fff; border-radius: 16px;
+      box-shadow: var(--shadow-sm); padding: 14px;
+    }
+    .meal-head { display: flex; align-items: baseline; justify-content: space-between; }
+    .meal-name { font-size: 15px; font-weight: 700; color: var(--text-main); }
+    .meal-name::before { content: '●'; color: var(--primary); font-size: 10px; margin-right: 6px; vertical-align: 2px; }
+    .meal-cal { font-size: 13px; font-weight: 600; color: var(--accent); }
+    .meal-sub { font-size: 12px; color: var(--text-hint); margin: 4px 0 10px; }
+    .tip-line { font-size: 12px; color: var(--text-sub); background: var(--bg); border-radius: 8px; padding: 8px 10px; line-height: 1.6; }
+
+    /* 菜品 */
+    .dish-box { border: 1px solid var(--border); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+    .dish-top { display: flex; gap: 10px; }
+    .dish-img { width: 76px; height: 76px; border-radius: 10px; object-fit: cover; background: var(--bg); flex-shrink: 0; }
+    .dish-info { flex: 1; min-width: 0; }
+    .dish-name { font-size: 15px; font-weight: 600; color: var(--text-main); }
+    .dish-tags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+    .tag { font-size: 11px; color: var(--primary-dark); background: var(--primary-light); border-radius: 4px; padding: 1px 6px; }
+    .dish-meta { font-size: 12px; color: var(--text-sub); margin-top: 5px; }
+    .match-desc { font-size: 12px; color: var(--primary-dark); margin: 8px 0 6px; }
+
+    .ing-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .ing-table th { text-align: left; color: var(--text-hint); font-weight: 500; padding: 4px 2px; border-bottom: 1px solid var(--border); }
+    .ing-table td { padding: 5px 2px; color: var(--text-main); border-bottom: 1px dashed var(--border); vertical-align: top; }
+    .ing-table tr:last-child td { border-bottom: none; }
+    .ing-table tr.extra td { color: var(--text-sub); }
+    .ing-table .strong { font-weight: 600; }
+    .ing-table .base { font-weight: 400; color: var(--text-hint); font-size: 11px; }
+    .extra-mark { font-size: 10px; color: var(--text-hint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+    .delta { font-size: 10px; margin-left: 3px; }
+    .delta.short { color: var(--accent); }
+    .delta.over { color: #e05555; }
+    .delta.ok { color: var(--primary); }
+    .muted { color: var(--text-hint); }
+
+    .dish-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .btn-ghost, .btn-swap {
+      flex: 1; border: 1px solid var(--border); background: #fff; border-radius: 18px;
+      font-size: 12px; padding: 7px 0; cursor: pointer; color: var(--text-sub);
+    }
+    .btn-swap { color: var(--primary-dark); border-color: var(--primary); background: var(--primary-light); font-weight: 600; }
+    .btn-swap:disabled { opacity: .5; }
+    .steps { margin: 8px 0 0 18px; font-size: 12px; color: var(--text-sub); line-height: 1.8; }
+
+    /* 直采 */
+    .direct-box { background: var(--bg); border-radius: 10px; padding: 8px 10px; margin-top: 4px; }
+    .direct-title { font-size: 12px; font-weight: 600; color: var(--text-sub); margin-bottom: 4px; }
+    .direct-item { display: flex; align-items: center; gap: 10px; font-size: 12px; padding: 2px 0; }
+    .direct-item .strong { font-weight: 600; margin-left: auto; }
+
+    /* 采购清单 */
+    .cart-card { margin: 12px 14px; background: #fff; border-radius: 16px; box-shadow: var(--shadow-sm); padding: 14px; }
+    .cart-head { display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; font-weight: 700; }
+    .cart-total { color: var(--accent); font-size: 16px; }
+    .cart-tip { font-size: 11px; color: var(--text-hint); margin: 4px 0 8px; }
+    .cart-item { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+    .cart-item:last-child { border-bottom: none; }
+    .ci-img { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; background: var(--bg); flex-shrink: 0; }
+    .ci-info { flex: 1; min-width: 0; }
+    .ci-name { font-size: 13px; color: var(--text-main); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .ci-src { font-size: 10px; border-radius: 4px; padding: 0 4px; }
+    .ci-src.direct { color: var(--accent); background: var(--accent-light); }
+    .ci-src.dish, .ci-src.dish-direct { color: var(--primary-dark); background: var(--primary-light); }
+    .ci-src.condiment { color: var(--text-sub); background: var(--bg); }
+    .ci-sub { font-size: 11px; color: var(--text-hint); margin-top: 2px; }
+    .ci-right { text-align: right; flex-shrink: 0; }
+    .ci-price { font-size: 13px; font-weight: 600; color: var(--text-main); }
+    .ci-unit { font-size: 10px; color: var(--text-hint); }
+
+    /* 底部操作栏 */
+    .bottom-bar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 120;
+      background: #fff; border-top: 1px solid var(--border);
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+      display: flex; align-items: center; gap: 12px;
+      box-shadow: 0 -2px 10px rgba(0,0,0,.05);
+    }
+    .bb-total { flex: 1; display: flex; flex-direction: column; }
+    .bb-price { font-size: 18px; font-weight: 700; color: var(--accent); line-height: 1.2; }
+    .bb-count { font-size: 11px; color: var(--text-hint); }
+    .bb-btn {
+      border: none; background: var(--primary); color: #fff; font-size: 14px; font-weight: 600;
+      padding: 11px 22px; border-radius: 24px; cursor: pointer;
+    }
+    .bb-btn:disabled { opacity: .6; }
+  </style>
+</head>
+<body>
+<div id="app" v-cloak>
+  <div class="top-bar">
+    <svg class="back-btn" viewBox="0 0 24 24" fill="currentColor" @click="goBack">
+      <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
+    </svg>
+    <h1>智能食谱</h1>
+    <span class="date-chip">{{ planDate || dateLabel }}</span>
+  </div>
+
+  <div v-if="loading" class="state-box">正在根据你的今日记录规划食谱…</div>
+
+  <template v-else-if="plan && plan.empty">
+    <div class="empty-box">
+      <p>{{ plan.message || '今天还没有饮食记录' }}</p>
+      <button @click="goDietLog">去记今日饮食</button>
+    </div>
+  </template>
+
+  <template v-else-if="plan">
+    <!-- 概览 -->
+    <div class="overview-card">
+      <div class="ov-title">今日方案概览</div>
+      <div class="ov-grid">
+        <div class="ov-item"><span class="ov-val">{{ num(plan.totals.planCalories) }}</span><span class="ov-lbl">方案热量 kcal</span></div>
+        <div class="ov-item"><span class="ov-val">{{ num(plan.totals.targetCalories) }}</span><span class="ov-lbl">记录热量 kcal</span></div>
+        <div class="ov-item"><span class="ov-val">{{ num(plan.totals.coveragePct) }}%</span><span class="ov-lbl">菜谱覆盖率</span></div>
+        <div class="ov-item"><span class="ov-val">{{ num(plan.totals.deviationPct) }}%</span><span class="ov-lbl">超量偏差</span></div>
+      </div>
+      <div class="ov-sub">
+        今日记录 {{ plan.totals.targetIngredientCount }} 种食材（{{ num(plan.totals.targetGrams) }}g），
+        菜谱覆盖 {{ plan.totals.coveredIngredientCount }} 种（{{ plan.totals.dishCount }} 道菜），
+        未覆盖与不足部分按记录克数直采补足。
+      </div>
+      <div class="pref-line" v-if="prefText"><b>你的偏好</b>：{{ prefText }}</div>
+    </div>
+
+    <!-- 每餐 -->
+    <div class="meal-card" v-for="meal in plan.meals" :key="meal.mealType">
+      <div class="meal-head">
+        <div class="meal-name">{{ meal.mealName }}</div>
+        <div class="meal-cal">{{ num(meal.planCalories) }} kcal</div>
+      </div>
+      <div class="meal-sub">
+        记录 {{ num(meal.targetGrams) }}g · {{ num(meal.targetCalories) }} kcal →
+        菜谱覆盖率 {{ num(meal.coveragePct) }}%
+        <template v-if="meal.directs && meal.directs.length"> · 直采补足 {{ meal.directs.length }} 项</template>
+      </div>
+
+      <!-- 菜品 -->
+      <div class="dish-box" v-for="(dish, dIdx) in meal.dishes" :key="dish.dishId">
+        <div class="dish-top">
+          <img class="dish-img" :src="dish.image" :alt="dish.name" onerror="this.style.visibility='hidden'">
+          <div class="dish-info">
+            <div class="dish-name">{{ dish.name }}</div>
+            <div class="dish-tags">
+              <span class="tag" v-if="dish.cuisineType">{{ dish.cuisineType }}</span>
+              <span class="tag" v-for="t in tasteList(dish.tasteProfile)" :key="t">{{ t }}</span>
+            </div>
+            <div class="dish-meta">⏱ {{ dish.cookingTime || '-' }} 分钟 · 标准份 ×{{ dish.scale }} · {{ num(dish.calories) }} kcal</div>
+          </div>
+        </div>
+        <div class="match-desc">{{ dish.matchDesc }}</div>
+
+        <table class="ing-table">
+          <thead>
+            <tr><th>食材</th><th>配比用量</th><th>记录量</th><th>热量</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="ig in dish.ingredients" :key="ig.ingredientId" :class="{ extra: !ig.inTarget }">
+              <td>
+                {{ ig.name }}<span class="extra-mark" v-if="!ig.inTarget">记录外</span>
+              </td>
+              <td class="strong">
+                {{ num(ig.grams) }}g
+                <span class="base">（{{ num(ig.baseGrams) }}g×{{ dish.scale }}）</span>
+              </td>
+              <td>
+                <template v-if="ig.inTarget">
+                  {{ num(ig.targetGrams) }}g
+                  <span :class="['delta', deltaClass(ig)]">{{ deltaText(ig) }}</span>
+                </template>
+                <span v-else class="muted">—</span>
+              </td>
+              <td>{{ num(ig.calories) }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="dish-actions">
+          <button class="btn-ghost" @click="toggleSteps(dish)">
+            {{ expanded[dish.dishId] ? '收起做法' : '查看做法' }}
+          </button>
+          <button class="btn-swap" :disabled="swapping" @click="replaceDish(meal, dIdx)">
+            {{ swapping ? '换菜中…' : '不满意，换一道' }}
+          </button>
+        </div>
+        <ol class="steps" v-if="expanded[dish.dishId]">
+          <li v-for="(s, idx) in dish.steps" :key="idx">{{ s }}</li>
+        </ol>
+      </div>
+
+      <!-- 直采补足 -->
+      <div class="direct-box" v-if="meal.directs && meal.directs.length">
+        <div class="direct-title">直采补足 · 菜谱未覆盖 / 用量不足的记录食材（按记录克数购买）</div>
+        <div class="direct-item" v-for="d in meal.directs" :key="d.ingredientId">
+          <span>{{ d.name }}</span>
+          <span class="muted">{{ num(d.calories) }} kcal</span>
+          <span class="strong">{{ num(d.grams) }}g</span>
+        </div>
+      </div>
+      <div class="tip-line" v-if="meal.tip && !(meal.dishes && meal.dishes.length)">{{ meal.tip }}</div>
+    </div>
+
+    <!-- 采购清单 -->
+    <div class="cart-card">
+      <div class="cart-head">
+        <div>采购清单</div>
+        <div class="cart-total">¥{{ money(plan.totals.cartTotalPrice) }}</div>
+      </div>
+      <div class="cart-tip">平台自营统一供应 · 每种食材 100g/份，按需向上取整（多出的少量不浪费，可留作下次）</div>
+      <div class="cart-item" v-for="item in plan.cartItems" :key="item.ingredientId">
+        <img class="ci-img" v-if="item.image" :src="item.image" :alt="item.name" onerror="this.style.visibility='hidden'">
+        <div class="ci-info">
+          <div class="ci-name">
+            {{ item.name }}
+            <span :class="['ci-src', sourceClass(item.source)]">{{ sourceLabel(item.source) }}</span>
+          </div>
+          <div class="ci-sub">
+            需 {{ num(item.grams) }}g · 规格 {{ item.specGrams }}g/份 × {{ item.quantity }} 份
+            <span v-if="!item.productId" style="color:#e05555">（暂无对应商品）</span>
+          </div>
+        </div>
+        <div class="ci-right">
+          <div class="ci-price">¥{{ money(item.subtotal) }}</div>
+          <div class="ci-unit">¥{{ money(item.price) }}/份</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="height:86px"></div>
+
+    <!-- 底部操作栏 -->
+    <div class="bottom-bar">
+      <div class="bb-total">
+        <span class="bb-price">¥{{ money(plan.totals.cartTotalPrice) }}</span>
+        <span class="bb-count">{{ plan.totals.cartItemCount }} 种食材 · {{ plan.totals.dishCount }} 道菜</span>
+      </div>
+      <button class="bb-btn" :disabled="adding || !plan.cartItems.length" @click="checkout">
+        {{ adding ? '加购中…' : '一键加购并去结算' }}
+      </button>
+    </div>
+  </template>
+</div>
+
+<script>
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function todayStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  new Vue({
+    el: '#app',
+    data: {
+      date: todayStr(),
+      loading: true,
+      swapping: false,
+      adding: false,
+      plan: null,
+      expanded: {},
+      triedByMeal: {},
+    },
+    computed: {
+      dateLabel() { return this.date; },
+      planDate() { return this.plan ? this.plan.date : ''; },
+      prefText() {
+        const p = this.plan && this.plan.preference;
+        if (!p) return '';
+        const parts = [];
+        if (p.cuisines && p.cuisines.length) parts.push('菜系 ' + p.cuisines.join('/'));
+        if (p.tastes && p.tastes.length) parts.push('口味 ' + p.tastes.join('/'));
+        if (p.avoidIngredients && p.avoidIngredients.length) parts.push('忌口 ' + p.avoidIngredients.join('/'));
+        if (p.healthGoal) parts.push('目标 ' + p.healthGoal);
+        return parts.join(' · ');
+      },
+    },
+    methods: {
+      num(v) { return v == null ? '-' : Number(v); },
+      money(v) { return v == null ? '0.00' : Number(v).toFixed(2); },
+      tasteList(str) {
+        if (!str) return [];
+        return String(str).replace(/，/g, ',').replace(/、/g, ',').split(',').map(s => s.trim()).filter(s => s);
+      },
+      goBack() { history.back(); },
+      goDietLog() { window.location.href = 'diet-log.html'; },
+      toggleSteps(dish) {
+        const id = dish.dishId;
+        this.$set(this.expanded, id, !this.expanded[id]);
+      },
+      deltaText(ig) {
+        const diff = Number(ig.grams) - Number(ig.targetGrams);
+        if (Math.abs(diff) < 0.06) return '吻合';
+        return diff > 0 ? '+' + Number(diff.toFixed(1)) + 'g' : Number(diff.toFixed(1)) + 'g';
+      },
+      deltaClass(ig) {
+        const diff = Number(ig.grams) - Number(ig.targetGrams);
+        if (Math.abs(diff) < 0.06) return 'ok';
+        return diff > 0 ? 'over' : 'short';
+      },
+      sourceLabel(s) {
+        if (s === 'direct') return '直采';
+        if (s === 'dish') return '菜品';
+        if (s === 'dish+direct') return '菜品+直采';
+        if (s === 'condiment') return '菜谱配料';
+        return s || '';
+      },
+      sourceClass(s) {
+        if (s === 'direct') return 'direct';
+        if (s === 'condiment') return 'condiment';
+        return 'dish';
+      },
+      async loadPlan() {
+        this.loading = true;
+        try {
+          const res = await axios.post('/api/recipe/meal-plan/generate', { date: this.date });
+          const body = res.data;
+          if (!body || body.success === false) {
+            Utils.toast((body && body.errorMsg) || '生成食谱失败');
+            this.plan = null;
+          } else {
+            this.plan = body.data;
+            this.triedByMeal = {};
+          }
+        } catch (e) {
+          Utils.toast('生成食谱失败，请稍后重试');
+          this.plan = null;
+        } finally {
+          this.loading = false;
+        }
+      },
+      async replaceDish(meal, dishIndex) {
+        if (this.swapping || !this.plan) return;
+        const dishes = (meal && meal.dishes) || [];
+        const target = dishes[dishIndex];
+        if (!target) return;
+
+        const mealType = meal.mealType;
+        const pinDishIds = dishes.filter((_, i) => i !== dishIndex).map(d => d.dishId);
+        const tried = this.triedByMeal[mealType] || [];
+        const excludeDishIds = Array.from(new Set(tried.concat([target.dishId])));
+
+        this.swapping = true;
+        try {
+          const res = await axios.post('/api/recipe/meal-plan/replace', {
+            date: this.date,
+            mealType: mealType,
+            pinDishIds: pinDishIds,
+            excludeDishIds: excludeDishIds,
+            replaceIndex: dishIndex,
+          });
+          const body = res.data;
+          if (!body || body.success === false) {
+            Utils.toast((body && body.errorMsg) || '换菜失败');
+            return;
+          }
+          const newPlan = body.data;
+          const newMeal = (newPlan.meals || []).find(m => m.mealType === mealType);
+          const newDishes = (newMeal && newMeal.dishes) || [];
+          if (newDishes.length > pinDishIds.length) {
+            // 换菜成功：该餐其它菜保留，被点的那道换成新菜
+            this.plan = newPlan;
+            this.$set(this.triedByMeal, mealType, excludeDishIds);
+            Utils.toast('已换一道新菜：' + newDishes[dishIndex].name);
+          } else {
+            // 候选菜全试完了 → 重置该餐的排除记录，下次从最优重新推荐
+            this.$set(this.triedByMeal, mealType, []);
+            Utils.toast('这餐的候选菜都换过了，已重置推荐顺序');
+          }
+        } catch (e) {
+          Utils.toast('换菜失败，请稍后重试');
+        } finally {
+          this.swapping = false;
+        }
+      },
+      async checkout() {
+        if (this.adding || !this.plan) return;
+        const items = (this.plan.cartItems || []).filter(i => i.productId);
+        if (!items.length) {
+          Utils.toast('暂无可加购的商品');
+          return;
+        }
+        this.adding = true;
+        try {
+          let ok = 0;
+          for (const item of items) {
+            await axios.post('/api/cart/add', {
+              productId: item.productId,
+              quantity: item.quantity,
+            });
+            ok++;
+          }
+          Utils.toast(`已加入购物车 ${ok} 种食材`);
+          setTimeout(() => { window.location.href = 'cart.html'; }, 400);
+        } catch (e) {
+          Utils.toast('加购失败，请稍后重试');
+        } finally {
+          this.adding = false;
+        }
+      },
+    },
+    created() {
+      Utils.requireLogin();
+      this.loadPlan();
+    },
+  });
+</script>
+</body>
+</html>

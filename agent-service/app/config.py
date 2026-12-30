@@ -45,6 +45,7 @@ class APIConfig:
         "today_diet": "/diet/today",
         "user_preference": "/recipe/agent/preference",
         "recipes_search": "/recipe/agent/recipes",
+        "meal_plan": "/recipe/meal-plan/generate",
     })
 
 
