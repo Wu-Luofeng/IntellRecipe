@@ -1,0 +1,77 @@
+# =====================================================================
+# Filebeat 配置 —— 本地业务服务日志 → 云服务器 ES
+#
+# 数据流：
+#   本地 logs/*.log
+#     → Filebeat（本机）
+#     → 127.0.0.1:9200（SSH 隧道）→ 云服务器 Elasticsearch
+#     → Kibana（云服务器 5601）查看
+#
+# 启动（在 filebeat 解压目录下）：
+#   .\filebeat.exe -e -c E:\study\javaCode\springboot\IntellRecipe\deploy\monitor\filebeat.yml
+# =====================================================================
+
+filebeat.inputs:
+  - type: log
+    enabled: true
+    paths:
+      - E:\study\javaCode\springboot\IntellRecipe\logs\user-service.log
+      - E:\study\javaCode\springboot\IntellRecipe\logs\item-service.log
+      - E:\study\javaCode\springboot\IntellRecipe\logs\voucher-service.log
+      - E:\study\javaCode\springboot\IntellRecipe\logs\diet-service.log
+      - E:\study\javaCode\springboot\IntellRecipe\logs\recipe-service.log
+      - E:\study\javaCode\springboot\IntellRecipe\logs\intellrecipe-gateway.log
+
+    # Java 异常堆栈是以空格/Tab 开头的多行，必须合并成一条事件，
+    # 否则堆栈每一行都会变成独立日志，Kibana 里完全没法看
+    multiline:
+      type: pattern
+      pattern: '^\d{4}-\d{2}-\d{2}'
+      negate: true
+      match: after
+
+    fields:
+      env: local
+      app: intellrecipe
+
+    processors:
+      # 从文件名提取服务名：item-service.log → item-service
+      - dissect:
+          tokenizer: "%{service}.log"
+          field: log.file.name
+          target_prefix: ""
+          ignore_failure: true
+
+      # 从日志行里提取结构化字段，重点是 trace_id
+      # 行格式：2026-11-30 14:33:05.300  INFO [2b251dfb30e6424e] [nio-8082-exec-4] c.Xxx : message
+      - grok:
+          field: message
+          ignore_failure: true
+          patterns:
+            - '^%{TIMESTAMP_ISO8601:log_time}\s+%{LOGLEVEL:level}\s+\[%{DATA:trace_id}\]\s+\[%{DATA:thread}\]\s+%{DATA:logger}\s+:\s+%{GREEDYDATA:log_message}'
+
+      # 丢弃 Filebeat 自己的元数据噪音（可选，保留也没问题）
+      - drop_fields:
+          fields: ["ecs", "agent.ephemeral_id", "input.type"]
+          ignore_missing: true
+
+# 输出到服务器 ES（走 SSH 隧道，隧道由 deploy/local-dev/start-tunnel.ps1 提供）
+output.elasticsearch:
+  hosts: ["http://127.0.0.1:9200"]
+  index: "intellrecipe-logs-%{+yyyy.MM.dd}"
+  timeout: 30
+
+# 单节点 ES 不启用 ILM，避免索引被自动 rollover 到不存在的节点
+setup.ilm.enabled: false
+setup.template:
+  name: "intellrecipe-logs"
+  pattern: "intellrecipe-logs-*"
+  overwrite: true
+
+# Filebeat 自身日志
+logging.level: info
+logging.to_files: true
+logging.files:
+  path: E:\study\javaCode\tools\filebeat-logs
+  name: filebeat.log
+  keepfiles: 3

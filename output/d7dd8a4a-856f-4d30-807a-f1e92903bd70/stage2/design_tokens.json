@@ -1,0 +1,59 @@
+{
+  "genre": "academic-paper",
+  "theme_name": "academic-paper",
+  "theme_file": "tokens/themes/academic-paper.json",
+  "tokens": {
+    "$name": "academic-paper",
+    "$description": "中文学术论文主题。宋体与 Times New Roman 混排，三线表，严格编号体系，遵循 GB/T 7713 规范。",
+    "typography": {
+      "fontFamily": {
+        "heading": { "$type": "fontFamily", "$value": "黑体, SimHei" },
+        "body": { "$type": "fontFamily", "$value": "宋体, SimSun" },
+        "bodyLatin": { "$type": "fontFamily", "$value": "Times New Roman, serif" },
+        "caption": { "$type": "fontFamily", "$value": "宋体, SimSun" }
+      },
+      "fontSize": {
+        "title": { "$type": "dimension", "$value": "18pt" },
+        "h1": { "$type": "dimension", "$value": "15pt" },
+        "h2": { "$type": "dimension", "$value": "14pt" },
+        "h3": { "$type": "dimension", "$value": "12pt" },
+        "body": { "$type": "dimension", "$value": "12pt" },
+        "abstract": { "$type": "dimension", "$value": "11pt" },
+        "caption": { "$type": "dimension", "$value": "10.5pt" }
+      },
+      "lineHeight": {
+        "body": { "$type": "number", "$value": 1.5 },
+        "abstract": { "$type": "number", "$value": 1.25 },
+        "heading": { "$type": "number", "$value": 1.5 }
+      }
+    },
+    "color": {
+      "primary": { "$type": "color", "$value": "#000000" },
+      "text": { "$type": "color", "$value": "#000000" },
+      "heading": { "$type": "color", "$value": "#000000" },
+      "tableHeaderBg": { "$type": "color", "$value": "#f0f0f0" },
+      "tableBorder": { "$type": "color", "$value": "#000000" },
+      "background": { "$type": "color", "$value": "#ffffff" }
+    },
+    "spacing": {
+      "paragraph": { "$type": "dimension", "$value": "0.5em" },
+      "sectionGap": { "$type": "dimension", "$value": "1.5em" },
+      "indent": { "$type": "dimension", "$value": "2em" }
+    },
+    "layout": {
+      "marginTop": { "$type": "dimension", "$value": "3.0cm" },
+      "marginBottom": { "$type": "dimension", "$value": "2.5cm" },
+      "marginLeft": { "$type": "dimension", "$value": "3.0cm" },
+      "marginRight": { "$type": "dimension", "$value": "2.5cm" },
+      "pageSize": { "$type": "string", "$value": "A4" },
+      "columnCount": { "$type": "number", "$value": 1 }
+    },
+    "table": {
+      "style": { "$type": "string", "$value": "three-line" },
+      "borderTopWidth": { "$type": "dimension", "$value": "1.5pt" },
+      "borderHeaderWidth": { "$type": "dimension", "$value": "0.75pt" },
+      "borderBottomWidth": { "$type": "dimension", "$value": "1.5pt" }
+    }
+  },
+  "typography_rules": "tokens/rules/gb-t-7713-academic.md"
+}

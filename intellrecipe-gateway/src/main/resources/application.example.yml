@@ -42,6 +42,9 @@ spring:
 
 # 日志：由日志框架直接写文件并轮转（不再依赖 nohup 重定向）
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{traceId:-}] [%15.15t] %-40.40logger{39} : %m%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{traceId:-}] [%15.15t] %-40.40logger{39} : %m%n"
   level:
     root: info
     com.springboot.intellrecipe: info

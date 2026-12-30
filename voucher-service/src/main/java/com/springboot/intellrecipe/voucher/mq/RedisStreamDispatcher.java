@@ -1,6 +1,7 @@
 package com.springboot.intellrecipe.voucher.mq;
 
 import com.springboot.intellrecipe.common.dto.VoucherOrderDTO;
+import com.springboot.intellrecipe.common.trace.TraceConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -106,19 +107,28 @@ public class RedisStreamDispatcher implements InitializingBean, DisposableBean {
         String voucherIdStr = (String) value.get("voucherId");
         String orderIdStr = (String) value.get("id");
         String typeStr = (String) value.get("type");
+        // 下单请求的 traceId，由 Lua 脚本随 XADD 一起写入
+        String traceId = (String) value.get("traceId");
 
-        VoucherOrderDTO dto = new VoucherOrderDTO();
-        dto.setUserId(Long.valueOf(userIdStr));
-        dto.setVoucherId(Long.valueOf(voucherIdStr));
-        dto.setOrderId(Long.valueOf(orderIdStr));
-        dto.setType(Integer.valueOf(typeStr));
+        // 这个分发线程是单线程池里长期复用的，绑定后必须清理，否则下一条消息的日志会串味
+        TraceConstants.bind(traceId);
+        try {
+            VoucherOrderDTO dto = new VoucherOrderDTO();
+            dto.setUserId(Long.valueOf(userIdStr));
+            dto.setVoucherId(Long.valueOf(voucherIdStr));
+            dto.setOrderId(Long.valueOf(orderIdStr));
+            dto.setType(Integer.valueOf(typeStr));
 
-        // 构造 CorrelationData，将 Redis Stream 的 ID 藏进去发给 MQ
-        CorrelationData correlationData = new CorrelationData(recordId);
+            // 构造 CorrelationData，将 Redis Stream 的 ID 藏进去发给 MQ
+            CorrelationData correlationData = new CorrelationData(recordId);
 
-        log.info("转发 Stream 消息到 RabbitMQ，订单: {}, Stream ID: {}", orderIdStr, recordId);
-        // 发送给 MQ
-        rabbitTemplate.convertAndSend("voucher.direct", "seckill", dto, correlationData);
+            log.info("转发 Stream 消息到 RabbitMQ，订单: {}, Stream ID: {}", orderIdStr, recordId);
+            // 发送给 MQ。MDC 里此刻有 traceId，beforePublish 后置处理器会把它写进消息头，
+            // 消费端（VoucherMqListener）再取出来 —— 至此"抢购→Stream→MQ→落库"闭环
+            rabbitTemplate.convertAndSend("voucher.direct", "seckill", dto, correlationData);
+        } finally {
+            TraceConstants.clear();
+        }
     }
 
     @Override

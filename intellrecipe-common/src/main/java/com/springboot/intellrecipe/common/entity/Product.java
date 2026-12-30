@@ -40,6 +40,12 @@ public class Product implements Serializable {
 
     private Integer status;
 
+    /** 总库存（含已被未支付订单锁定的部分） */
+    private Integer stock;
+
+    /** 已锁定库存：下单未支付时占用，支付时转为真实扣减，取消时归还 */
+    private Integer lockStock;
+
     private LocalDateTime createTime;
 
     private LocalDateTime updateTime;

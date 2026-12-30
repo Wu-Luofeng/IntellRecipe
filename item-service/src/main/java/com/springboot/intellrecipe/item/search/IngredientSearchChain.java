@@ -86,11 +86,14 @@ public class IngredientSearchChain {
                 }
 
                 if (attempted.isEmpty()) {
-                    log.debug("[SearchChain] 命中策略 {}，cost={}ms，hits={}",
-                            strategy.name(), cost, result == null ? 0 : result.size());
+                    // 用 INFO 而不是 DEBUG：搜索是低频的用户行为，一条日志换来"这次搜索走的哪条路、
+                    // 命中几条、花了多久"的完整可观测性。原来打 DEBUG 时，线上排查
+                    // "用户说搜不到"只能靠猜——日志里一条搜索记录都没有。
+                    log.info("[SearchChain] 命中策略 {}，key={}, hits={}, cost={}ms",
+                            strategy.name(), key, result == null ? 0 : result.size(), cost);
                 } else {
-                    log.info("[SearchChain] 降级链生效：{} 均返回空，最终由 {} 兜底。key={}",
-                            attempted, strategy.name(), key);
+                    log.info("[SearchChain] 降级链生效：{} 均返回空，最终由 {} 兜底。key={}, hits={}, cost={}ms",
+                            attempted, strategy.name(), key, result == null ? 0 : result.size(), cost);
                 }
                 return result == null ? Collections.emptyList() : result;
 

@@ -79,6 +79,8 @@ CREATE TABLE `product` (
   `weight` decimal(10,2) DEFAULT NULL COMMENT '商品重量',
   `unit` varchar(20) DEFAULT NULL COMMENT '计量单位',
   `status` tinyint DEFAULT 1 COMMENT '状态 1:上架 0:下架',
+  `stock` int(11) NOT NULL DEFAULT 0 COMMENT '总库存',
+  `lock_stock` int(11) NOT NULL DEFAULT 0 COMMENT '锁定库存（下单未支付）',
   `create_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted` tinyint DEFAULT 0 COMMENT '逻辑删除 0:未删除 1:已删除',

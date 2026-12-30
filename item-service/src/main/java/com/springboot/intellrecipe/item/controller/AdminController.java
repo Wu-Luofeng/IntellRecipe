@@ -125,15 +125,28 @@ public class AdminController {
     }
 
     /**
-     * 删除食材（物理删除 + 序列号重排，保证不跳号）
+     * 删除食材（逻辑删除 + 序列号重排，保证不跳号）。
+     * <p>
+     * 改成逻辑删除的原因：ES 增量同步依赖 {@code update_time} 的变更来发现数据。
+     * 物理删除会让这行从表里彻底消失，增量查询这辈子都看不到它，
+     * ES 里就会永久残留一个"搜得到、点不开"的幽灵文档。
+     * <p>
+     * 逻辑删除后 ES 的清理有两个途径，都在 10 秒内完成：
+     * <ul>
+     *   <li>增量同步：捞到 {@code deleted = 1} 的记录 → 从 ES 删除对应文档</li>
+     *   <li>全量对账：{@code deleteStaleFromEs} 以 MySQL 存活 id 为准清理多余文档</li>
+     * </ul>
      */
     @DeleteMapping("/ingredient/{id}")
     public Result deleteIngredient(@PathVariable Long id) {
         // 1. 先查出被删记录的 seq_no
         Integer deletedSeqNo = ingredientMapper.getSeqNoById(id);
-        // 2. 物理删除
-        ingredientMapper.physicalDeleteById(id);
-        // 3. 将 seq_no > deletedSeqNo 的记录全部减1，填补空缺
+        // 2. 逻辑删除 + seq_no 置 NULL 让位
+        int affected = ingredientMapper.logicalDeleteById(id);
+        if (affected == 0) {
+            return Result.fail("食材不存在或已删除");
+        }
+        // 3. 将 seq_no > deletedSeqNo 的未删除记录全部减 1，填补空缺
         if (deletedSeqNo != null) {
             ingredientMapper.shiftSeqNoAfterDelete(deletedSeqNo);
         }

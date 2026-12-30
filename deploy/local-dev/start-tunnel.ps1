@@ -29,7 +29,8 @@ param(
         @{ Local = 3307; Remote = 3307 },  # MySQL
         @{ Local = 6380; Remote = 6379 },  # Redis (local 6380 -> cloud 6379)
         @{ Local = 5672; Remote = 5672 },  # RabbitMQ
-        @{ Local = 9200; Remote = 9200 }   # Elasticsearch REST
+        @{ Local = 9200; Remote = 9200 },  # Elasticsearch REST
+        @{ Local = 5601; Remote = 5601 }   # Kibana（云端，只监听回环，不暴露公网）
         # Add more, e.g. @{ Local = 15672; Remote = 15672 } for RabbitMQ mgmt
     )
 )

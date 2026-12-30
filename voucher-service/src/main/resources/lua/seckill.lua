@@ -7,6 +7,8 @@
 local voucherId = ARGV[1]
 local userId = ARGV[2]
 local orderId = ARGV[3]
+-- 调用方线程的 traceId，用于把"抢购"和后续"异步落库"两段日志串起来
+local traceId = ARGV[4] or ''
 
 -- 2. 数据key
 -- 库存Key
@@ -32,7 +34,7 @@ redis.call('incrby', stockKey, -1)
 redis.call('sadd', orderKey, userId)
 
 -- 3.5. 发送消息到队列 (Redis Stream) 中，作为 Outbox 兜底
--- XADD stream.orders * voucherId ? userId ? id ?
-redis.call('xadd', 'stream.orders', '*', 'userId', userId, 'voucherId', voucherId, 'id', orderId, 'type', '1')
+-- XADD stream.orders * voucherId ? userId ? id ? type ? traceId ?
+redis.call('xadd', 'stream.orders', '*', 'userId', userId, 'voucherId', voucherId, 'id', orderId, 'type', '1', 'traceId', traceId)
 
 return 0 -- 成功

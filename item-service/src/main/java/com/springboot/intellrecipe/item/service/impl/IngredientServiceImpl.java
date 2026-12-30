@@ -19,6 +19,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -58,6 +59,31 @@ public class IngredientServiceImpl extends ServiceImpl<IngredientMapper, Ingredi
      * 用 volatile：定时任务线程写，手动触发接口（/ingredient/sync）可能读。
      */
     private volatile Long lastSyncedFingerprint;
+
+    /**
+     * 增量同步的水位线：上一次成功同步到的最大 {@code update_time}。
+     * <p>
+     * <b>{@code null} 是刻意设计的"冷启动"信号</b>：进程重启后水位线丢失，
+     * 第一次同步自动退化成全量。这不是缺陷，而是一层免费的一致性兜底——
+     * 只要重启过，就保证 ES 至少被全量重建过一次。
+     * <p>
+     * <b>为什么不存 Redis</b>：如果水位线持久化了，但 ES 索引被删过或重建过，
+     * 恢复出来的水位线会让增量只补最近几条，剩下的全是空的，而且系统毫无察觉。
+     * 存内存、重启全量，代价可控、语义简单。
+     */
+    private volatile LocalDateTime lastSyncedUpdateTime;
+
+    /**
+     * 上次执行全量对账的时间戳（毫秒）。
+     * <p>
+     * 增量同步的正常路径不碰对账，但"有人绕过应用直接 DELETE 数据库"这类操作
+     * 增量是看不见的（记录消失了，没有 update_time 可言）。所以要按小时
+     * 兜底跑一次全量对账，以 MySQL 存活 id 为准清理 ES 里的幽灵文档。
+     */
+    private volatile long lastReconcileMillis;
+
+    /** 全量对账的兜底间隔：1 小时 */
+    private static final long RECONCILE_INTERVAL_MILLIS = 60 * 60 * 1000L;
 
     @Override
     public ScrollResult queryIngredientList(Integer limit, Long lastId) {
@@ -131,7 +157,23 @@ public class IngredientServiceImpl extends ServiceImpl<IngredientMapper, Ingredi
     }
 
     /**
-     * @param force {@code true} 时忽略变更指纹，无条件全量重写
+     * 同步入口：决定走全量还是增量。
+     *
+     * <p>
+     * <b>两套机制各干各擅长的事，不要用同一个指标兼顾两件事：</b>
+     * </p>
+     * <ul>
+     *   <li><b>变更指纹</b>负责回答"有没有变"。全表 XOR 聚合，
+     *       物理删除也会改变异或结果，所以它能感知删除。但它只知道"变了"，不知道"变了哪些"。</li>
+     *   <li><b>update_time 水位线</b>负责回答"变了哪些"。精准，但删除后行都没了，
+     *       它完全看不见。所以不能单独用它做探测。</li>
+     * </ul>
+     * <p>
+     * 只用一个指标管两件事必然翻车：只用水位线会漏删（幽灵文档），
+     * 只用指纹就得全量重写（改一个字重写全表）。
+     * </p>
+     *
+     * @param force {@code true} 时忽略一切判断，无条件全量重写
      *              （用于 ES 索引被误删或损坏后重建的场景）
      */
     private void syncEsInternal(boolean force) {
@@ -140,15 +182,30 @@ public class IngredientServiceImpl extends ServiceImpl<IngredientMapper, Ingredi
             return;
         }
 
-        // 1. 变更探测：无变化则零写入直接返回（force 模式跳过该判断）
+        // 冷启动（水位线为 null）或强制重建 → 全量，同时把水位线锚定到当前 DB 最大时间
+        if (force || lastSyncedUpdateTime == null) {
+            fullSync(force);
+            return;
+        }
+
+        // 第 1 步：探测。指纹没变 → 零写入直接返回（绝大多数轮次走这里）
         Long fingerprint = baseMapper.selectChangeFingerprint();
-        if (!force && fingerprint != null && fingerprint.equals(lastSyncedFingerprint)) {
+        if (fingerprint != null && fingerprint.equals(lastSyncedFingerprint)) {
             // 高频路径，用 debug 级别，避免日志被"什么都没发生"刷屏
             logger.debug("食材数据无变更，跳过 ES 同步");
             return;
         }
 
-        // 2. 指纹有变化（或强制）→ 拉取全量并写入 ES
+        // 第 2 步：指纹变了 → 按水位线只拉变化的那几条
+        incrementalSync(fingerprint);
+    }
+
+    /**
+     * 全量同步：拉全表覆盖写 ES，并做一次全量对账。
+     * <p>
+     * 触发场景：进程刚启动、或调用方强制要求重建。
+     */
+    private void fullSync(boolean force) {
         List<Ingredient> list = list();
         if (list == null || list.isEmpty()) {
             logger.warn("数据库中没有食材数据，无需同步");
@@ -161,12 +218,114 @@ public class IngredientServiceImpl extends ServiceImpl<IngredientMapper, Ingredi
         try {
             ingredientRepository.saveAll(docs);
             int removed = deleteStaleFromEs(list);
-            logger.info("{}同步 {} 条食材数据到 ES{}", force ? "[强制]" : "食材数据变更，已",
+            logger.info("{}同步 {} 条食材数据到 ES{}", force ? "[强制]全量" : "启动全量",
                     docs.size(), removed > 0 ? "，对账清理 " + removed + " 条历史文档" : "");
-            // 写入成功才推进指纹；失败时保留旧值，下轮会重试
-            lastSyncedFingerprint = fingerprint;
+            // 写入成功才推进状态；失败时保留旧值，下轮重试
+            lastSyncedFingerprint = baseMapper.selectChangeFingerprint();
+            // 水位线取全表 MAX（含已删除记录），否则删除记录的 update_time 比它还晚，
+            // 会在下一轮增量里被重复拉取
+            lastSyncedUpdateTime = baseMapper.selectMaxUpdateTime();
+            lastReconcileMillis = System.currentTimeMillis();
         } catch (Exception e) {
             logger.warn("ES 不可用或未启动，跳过同步。搜索仍会走 MySQL 兜底链路。", e);
+        }
+    }
+
+    /**
+     * 增量同步：只写 {@code update_time >= 水位线} 的那些行。
+     * <p>
+     * 改造前后对比（改 1 条数据、全表 48 条）：
+     * <pre>
+     *   改造前：saveAll(48 条) → ES 产生 48 条文档新版本 + 48 条墓碑
+     *   改造后：saveAll(1 条)  → ES 产生 1 条文档新版本 + 1 条墓碑
+     * </pre>
+     * 这是"改一个字重写全表"和"改一个字只写一条"的区别。
+     *
+     * @param fingerprint 本轮探测到的指纹，写入成功后推进
+     */
+    private void incrementalSync(Long fingerprint) {
+        List<Ingredient> changed;
+        try {
+            changed = baseMapper.selectChangedSince(lastSyncedUpdateTime);
+        } catch (Exception e) {
+            logger.warn("[增量同步] 查询变更记录失败，下轮重试", e);
+            return;
+        }
+
+        // 指纹说有变化，增量却查不到任何行 —— 只可能是有人绕过应用直接物理删了数据。
+        // 这种情况水位线找不到痕迹，只能靠全量对账兜底。
+        if (changed == null || changed.isEmpty()) {
+            int removed = safeReconcile();
+            lastSyncedFingerprint = fingerprint;
+            // 无条件记日志：这条路径本身就意味着"发生了不该发生的事"（有人绕过应用删库）。
+            // 即使对账清理 0 条也要留痕 —— 否则运维永远不知道数据被绕过修改过。
+            logger.info("[增量同步] 增量为空但指纹变化，判定为绕过应用的物理删除，对账清理 {} 条", removed);
+            return;
+        }
+
+        // 按 deleted 标记分流：存活的写进索引，已删除的从索引移除
+        List<IngredientDoc> toIndex = new ArrayList<>();
+        List<IngredientDoc> toRemove = new ArrayList<>();
+        LocalDateTime maxUpdateTime = lastSyncedUpdateTime;
+        for (Ingredient item : changed) {
+            if (Integer.valueOf(1).equals(item.getDeleted())) {
+                IngredientDoc doc = new IngredientDoc();
+                doc.setId(item.getId());
+                toRemove.add(doc);
+            } else {
+                toIndex.add(BeanUtil.copyProperties(item, IngredientDoc.class));
+            }
+            if (item.getUpdateTime() != null
+                    && (maxUpdateTime == null || item.getUpdateTime().isAfter(maxUpdateTime))) {
+                maxUpdateTime = item.getUpdateTime();
+            }
+        }
+
+        try {
+            if (!toIndex.isEmpty()) {
+                ingredientRepository.saveAll(toIndex);
+            }
+            if (!toRemove.isEmpty()) {
+                // deleteAll 只用到实体里的 id，其余字段为空不影响
+                ingredientRepository.deleteAll(toRemove);
+            }
+            // 两项都成功才推进水位线和指纹；中途抛异常则原地不动，下一轮重拉。
+            // 重复写一遍是幂等的（同 id 覆盖），漏掉则是数据永久不一致。
+            lastSyncedUpdateTime = maxUpdateTime;
+            lastSyncedFingerprint = fingerprint;
+            logger.info("[增量同步] 本轮变更 {} 条（写入 {} / 删除 {}），水位线推进至 {}",
+                    changed.size(), toIndex.size(), toRemove.size(), maxUpdateTime);
+            maybeReconcile();
+        } catch (Exception e) {
+            logger.warn("[增量同步] 写入 ES 失败，水位线不推进，下轮重试。搜索仍会走 MySQL 兜底链路。", e);
+        }
+    }
+
+    /**
+     * 按小时兜底跑一次全量对账，防止增量链路出现看不见的偏差。
+     * <p>
+     * 增量只认 {@code update_time}，所以对"记录直接消失"这类变更天然无感。
+     * 对账以 MySQL 存活 id 为准，补上这个缺口。
+     */
+    private void maybeReconcile() {
+        long now = System.currentTimeMillis();
+        if (now - lastReconcileMillis < RECONCILE_INTERVAL_MILLIS) {
+            return;
+        }
+        int removed = safeReconcile();
+        lastReconcileMillis = now;
+        if (removed > 0) {
+            logger.info("[增量同步] 定期对账清理 {} 条 ES 中的多余文档", removed);
+        }
+    }
+
+    /** 对账失败不能影响主流程，吞掉异常并返回 0 */
+    private int safeReconcile() {
+        try {
+            return deleteStaleFromEs(list());
+        } catch (Exception e) {
+            logger.warn("[增量同步] 全量对账失败，忽略（下轮或下次定期对账再试）", e);
+            return 0;
         }
     }
 

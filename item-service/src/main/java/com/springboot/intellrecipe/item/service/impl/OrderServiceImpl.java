@@ -102,6 +102,7 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
         // 有券：precheck 校验并取得券所属商家，且必须在本单商品中存在该商家
         Long voucherShopId = null;
         Long voucherOrderId = dto.getVoucherOrderId();
+        String voucherTitle = null;
         if (voucherOrderId != null) {
             VoucherPrecheckDTO pc = new VoucherPrecheckDTO();
             pc.setUserId(userId);
@@ -111,18 +112,37 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
                 throw new RuntimeException(pcr == null ? "优惠券校验失败" : pcr.getErrorMsg());
             }
             voucherShopId = pcr.getData().getShopId();
+            voucherTitle = pcr.getData().getTitle();
             final Long fs = voucherShopId;
             boolean shopInCart = selected.stream().anyMatch(c -> c.getMerchantId() != null
                     && c.getMerchantId().equals(fs));
             if (!shopInCart) {
                 throw new RuntimeException("所选优惠券不适用于本次结算的商品");
             }
+            // 门槛同步前置校验：券服务侧（useVoucher）也会判一次，但那时已是异步阶段，
+            // 用户只能等 1 秒后轮询到 status=5 才知道券不能用。这里先按「该商家在本次
+            // 结算中的小计」判一遍，把错误挡在同步返回里。
+            // 两处判定的字段必须一致（都用 actual_value），否则会出现
+            // 「同步放行、异步失败」或反过来「同步拦住、其实能用」。
+            Long threshold = pcr.getData().getActualValue();
+            if (threshold != null && threshold > 0) {
+                BigDecimal shopSubtotal = selected.stream()
+                        .filter(c -> c.getMerchantId() != null && c.getMerchantId().equals(fs))
+                        .map(c -> c.getProductPrice()
+                                .multiply(BigDecimal.valueOf(c.getQuantity())))
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                if (shopSubtotal.multiply(BigDecimal.valueOf(100))
+                        .compareTo(BigDecimal.valueOf(threshold)) < 0) {
+                    throw new RuntimeException("订单金额未达到优惠券使用门槛");
+                }
+            }
         }
 
         // 整单模型：一次结算只生成一个订单（明细保留各自商家）
         final Long finalShopId = voucherShopId;
+        final String finalVoucherTitle = voucherTitle;
         try {
-            return doCreate(userId, selected, dto, clientToken, voucherOrderId, finalShopId);
+            return doCreate(userId, selected, dto, clientToken, voucherOrderId, finalShopId, finalVoucherTitle);
         } catch (DuplicateKeyException e) {
             // 唯一索引兜底被触发：先按 clientToken 判断语义，再区分“幂等命中/终态占用/订单号冲突”
             if (clientToken != null) {
@@ -145,7 +165,7 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
                     // → 本次提交放弃幂等键重建，绝不能当作“订单号冲突”换号重试（会二次撞索引）
                     log.warn("clientToken 被终态订单(status={})占用，本次提交不启用幂等键。占用orderNo={}",
                             st, dup.getOrderNo());
-                    return doCreate(userId, selected, dto, null, voucherOrderId, finalShopId);
+                    return doCreate(userId, selected, dto, null, voucherOrderId, finalShopId, finalVoucherTitle);
                 }
             }
             // 在途券唯一冲突（uk_active_voucher）：同一张券已有在途/待支付订单。
@@ -163,17 +183,18 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
             }
             // 按 token 查不到 → 才是真正的订单号冲突，重生成再试一次（D4）
             log.warn("订单号唯一冲突，重试生成。userId={}", userId);
-            return doCreate(userId, selected, dto, clientToken, voucherOrderId, finalShopId);
+            return doCreate(userId, selected, dto, clientToken, voucherOrderId, finalShopId, finalVoucherTitle);
         }
     }
 
     /** 生成订单号 → 事务落库（status=处理中）→ 投递 MQ */
     private List<String> doCreate(Long userId, List<Cart> selected, CreateOrderDTO dto,
-                                  String clientToken, Long voucherOrderId, Long voucherMerchantId) {
+                                  String clientToken, Long voucherOrderId, Long voucherMerchantId,
+                                  String voucherTitle) {
         final String orderNo = genOrderNo();
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(s -> lockAndWriteOrder(userId, selected, dto, orderNo,
-                voucherOrderId, voucherMerchantId, clientToken));
+                voucherOrderId, voucherMerchantId, voucherTitle, clientToken));
         sendOrderCreate(orderNo);
         return Collections.singletonList(orderNo);
     }
@@ -190,7 +211,7 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
     /** 受理事务：写一笔“整单”订单(status=处理中)与快照明细，金额按现价锁定 */
     private void lockAndWriteOrder(Long userId, List<Cart> carts, CreateOrderDTO dto,
                                    String orderNo, Long voucherOrderId, Long voucherMerchantId,
-                                   String clientToken) {
+                                   String voucherTitle, String clientToken) {
         Map<Long, Product> productMap = productService
                 .listByIds(carts.stream().map(Cart::getProductId).collect(Collectors.toList()))
                 .stream().collect(Collectors.toMap(Product::getId, p -> p, (a, b) -> a));
@@ -203,6 +224,11 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
             }
             if (product.getStatus() == null || product.getStatus() != 1) {
                 throw new RuntimeException("商品已下架：" + product.getName());
+            }
+            // 锁库存：与订单落库在同一个事务里，抛异常则整单回滚（已锁的一并归还）。
+            // 用带条件的 UPDATE 而不是"先查 stock 再扣"，两步之间就是超卖窗口。
+            if (!productService.lockStock(product.getId(), cart.getQuantity())) {
+                throw new RuntimeException("商品库存不足：" + product.getName());
             }
             BigDecimal price = product.getPrice().setScale(2, RoundingMode.HALF_UP);
             BigDecimal subtotal = price.multiply(new BigDecimal(cart.getQuantity()))
@@ -223,6 +249,9 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
                 .setDiscountAmount(BigDecimal.ZERO)
                 .setPayAmount(total)
                 .setVoucherOrderId(voucherOrderId)
+                // 券标题在下单时快照下来：券模板日后可能改名或下架，
+                // 订单详情要能还原「当时用的是哪张券」，所以不能靠关联查询实时取。
+                .setVoucherTitle(voucherTitle)
                 .setReceiverName(dto.getReceiverName())
                 .setReceiverPhone(dto.getReceiverPhone())
                 .setReceiverAddress(dto.getReceiverAddress())
@@ -383,7 +412,54 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
             TradeOrder cur = getOne(new LambdaQueryWrapper<TradeOrder>().eq(TradeOrder::getOrderNo, orderNo));
             statusLogMapper.insert(logOf(orderNo, TradeOrder.STATUS_PROCESSING, TradeOrder.STATUS_FAIL,
                     cur == null ? null : String.valueOf(cur.getUserId()), "异步下单失败：" + reason));
+            // 失败终态：把下单时锁定的库存还回去，否则这部分库存永远占着（安全方向，不会超卖但会少卖）
+            releaseStockOfOrder(orderNo);
         }
+    }
+
+    /**
+     * 按订单明细释放锁定库存（取消 / 下单失败共用）。
+     *
+     * <p>幂等不靠这里，靠调用方：只有订单状态 CAS（0→3 或 4→5）成功的那一次才会走到这里，
+     * 重复消息 / 重复关单在 CAS 那一步就被挡掉了。所以这里只做"照单归还"。
+     *
+     * <p>失败只记日志不抛：此时订单已经是终态，抛异常回滚状态只会让订单卡在中间态；
+     * 而少归还一笔的后果是 lock_stock 虚高（少卖），不会导致超卖。两害相权取其轻。
+     */
+    private void releaseStockOfOrder(String orderNo) {
+        try {
+            for (TradeOrderItem item : itemsOfOrder(orderNo)) {
+                if (!productService.releaseStock(item.getProductId(), item.getQuantity())) {
+                    log.warn("[库存] 归还未命中，可能已归还或该商品已被物理删除。orderNo={}, productId={}, qty={}",
+                            orderNo, item.getProductId(), item.getQuantity());
+                }
+            }
+        } catch (Exception e) {
+            log.error("[库存] 归还锁定库存异常，需人工核对 product.lock_stock。orderNo={}", orderNo, e);
+        }
+    }
+
+    /**
+     * 支付成功：把"锁定"转为"真扣"（stock 与 lock_stock 同时减）。
+     *
+     * <p>调用点在 PENDING→PAID 的 CAS 成功之后，同理由状态机保证只执行一次。
+     */
+    private void confirmStockOfOrder(String orderNo) {
+        try {
+            for (TradeOrderItem item : itemsOfOrder(orderNo)) {
+                if (!productService.confirmStock(item.getProductId(), item.getQuantity())) {
+                    log.warn("[库存] 扣减未命中。orderNo={}, productId={}, qty={}",
+                            orderNo, item.getProductId(), item.getQuantity());
+                }
+            }
+        } catch (Exception e) {
+            log.error("[库存] 支付扣减库存异常，需人工核对 product.stock。orderNo={}", orderNo, e);
+        }
+    }
+
+    private List<TradeOrderItem> itemsOfOrder(String orderNo) {
+        return tradeOrderItemMapper.selectList(
+                new LambdaQueryWrapper<TradeOrderItem>().eq(TradeOrderItem::getOrderNo, orderNo));
     }
 
     /** 瞬时故障判定（暴露给 MQ 消费者：决定走“延迟重投”还是“拒收进死信”） */
@@ -456,6 +532,8 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
         }
         statusLogMapper.insert(logOf(orderNo, TradeOrder.STATUS_PENDING,
                 TradeOrder.STATUS_PAID, userId.toString(), "支付成功"));
+        // 支付成功：锁定库存转为真实扣减（stock 与 lock_stock 同减）
+        confirmStockOfOrder(orderNo);
         // 当前无配送：支付即完成（1→2），状态1为后续派送机制预留；完成即释放结算幂等键
         update(new LambdaUpdateWrapper<TradeOrder>()
                 .eq(TradeOrder::getOrderNo, orderNo)
@@ -486,6 +564,10 @@ public class OrderServiceImpl extends ServiceImpl<TradeOrderMapper, TradeOrder> 
         }
         statusLogMapper.insert(logOf(orderNo, TradeOrder.STATUS_PENDING,
                 TradeOrder.STATUS_CANCELLED, userId.toString(), "用户取消订单"));
+
+        // 先归还库存，再退券：退券是跨服务远程调用，不可回滚，
+        // 放在最后能让"本地可回滚的动作"先做完，减少远程成功而本地回滚造成的不一致。
+        releaseStockOfOrder(orderNo);
 
         // 用券订单：自动退券（失败则整体回滚取消）
         if (order.getVoucherOrderId() != null) {

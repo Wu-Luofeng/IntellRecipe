@@ -3,6 +3,7 @@ package com.springboot.intellrecipe.voucher.service.impl;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.springboot.intellrecipe.common.dto.VoucherOrderDTO;
 import com.springboot.intellrecipe.common.entity.SeckillVoucher;
+import com.springboot.intellrecipe.common.trace.TraceConstants;
 import com.springboot.intellrecipe.common.utils.RedisConstants;
 import com.springboot.intellrecipe.common.utils.RedisIdWorker;
 import com.springboot.intellrecipe.common.utils.UserHolder;
@@ -72,12 +73,14 @@ public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper,
         long orderId = redisIdWorker.nextId("order");
 
         // 5. 执行 Lua 脚本进行资格校验并同时将事件写入 Redis Stream (Outbox)
+        // 第 4 个参数带上下单请求的 traceId，它会随 Stream 消息一路传到 MQ 消费者
         Long result = stringRedisTemplate.execute(
                 SECKILL_SCRIPT,
                 Collections.emptyList(),
                 voucherId.toString(),
                 userId.toString(),
-                String.valueOf(orderId)
+                String.valueOf(orderId),
+                TraceConstants.currentOrEmpty()
         );
 
         // 6. 判断结果

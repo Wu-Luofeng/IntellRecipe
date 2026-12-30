@@ -128,10 +128,14 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 惰性过期：先将已过期的优惠券状态置为0
         baseMapper.updateExpiredVouchers();
 
-        // 查询并过滤掉已过期的优惠券（status=0），前端不展示
+        // 只展示「还能用」的券：1=待支付、2=已支付未核销。
+        // 这里必须和 {@link #queryUsableByShop} 用同一套判定，否则会出现
+        // 「券在列表里看不到、下单时又能选中」的错位——取消订单退券后
+        // releaseVoucher 把状态从 3 置回 2，若此处只留 1，券就凭空消失了。
+        // 过滤掉的：0=已过期、3=已核销、4=已取消、5=退款中、6=已退款。
         List<MyVoucherDTO> vouchers = baseMapper.selectMyVouchers(userId);
         List<MyVoucherDTO> activeVouchers = vouchers.stream()
-                .filter(v -> v.getStatus() != null && v.getStatus() == 1)
+                .filter(v -> v.getStatus() != null && (v.getStatus() == 1 || v.getStatus() == 2))
                 .collect(Collectors.toList());
         return Result.ok(activeVouchers);
     }
@@ -157,8 +161,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new RuntimeException("核销参数缺失");
         }
         VoucherOrder vo = getById(dto.getVoucherOrderId());
-        if (vo == null || !vo.getUserId().equals(dto.getUserId())) {
-            throw new RuntimeException("优惠券不存在或不属于当前用户");
+        // 两种语义必须分开报：「券查不到」是数据问题（被删/传错 id），「不属于你」是越权或串号，
+        // 合并成一句话时线上只能看到"不存在或不属于"，排查方向完全没法收敛。
+        if (vo == null) {
+            throw new RuntimeException("优惠券不存在");
+        }
+        if (!vo.getUserId().equals(dto.getUserId())) {
+            throw new RuntimeException("优惠券不属于当前用户");
         }
         LocalDateTime now = LocalDateTime.now();
 
@@ -220,8 +229,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new RuntimeException("退券参数缺失");
         }
         VoucherOrder vo = getById(dto.getVoucherOrderId());
-        if (vo == null || !vo.getUserId().equals(dto.getUserId())) {
-            throw new RuntimeException("优惠券不存在或不属于当前用户");
+        // 两种语义必须分开报：「券查不到」是数据问题（被删/传错 id），「不属于你」是越权或串号，
+        // 合并成一句话时线上只能看到"不存在或不属于"，排查方向完全没法收敛。
+        if (vo == null) {
+            throw new RuntimeException("优惠券不存在");
+        }
+        if (!vo.getUserId().equals(dto.getUserId())) {
+            throw new RuntimeException("优惠券不属于当前用户");
         }
         if (vo.getStatus() == null || vo.getStatus() != 3) {
             // 未核销 / 已退回：幂等放行
@@ -240,15 +254,26 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     /**
-     * 计算某张券的抵扣金额（元）：pay_value（分）÷100
+     * 计算某张券的抵扣金额（元）：actual_value（分）÷100。
+     * <p>
+     * <b>必须用 actual_value（券面抵扣额），不能用 pay_value（买券时付的钱）。</b>
+     * 两者语义完全不同，秒杀券的典型形态就是「花 20 元买一张面值 50 元的券」：
+     * {@code pay_value=2000}、{@code actual_value=5000}。
+     * <ul>
+     *   <li>按 pay_value 抵扣 → 用户到手只减 20 元，30 元凭空蒸发，属资损；</li>
+     *   <li>对 {@code actual_value=0} 的赠券（无门槛免单/试用券），pay_value 却可能大于 0，
+     *       会倒贴出本来不该有的优惠。</li>
+     * </ul>
+     * 且 {@link #useVoucher} 的门槛判定用的也是 actual_value，
+     * 「门槛按一个字段、抵扣按另一个字段」会让满减规则自相矛盾，两边必须同源。
      */
     private BigDecimal discountOf(Long voucherOrderId) {
         VoucherOrder vo = getById(voucherOrderId);
         Voucher voucher = vo == null ? null : voucherService.getById(vo.getVoucherId());
-        if (voucher == null || voucher.getPayValue() == null) {
+        if (voucher == null || voucher.getActualValue() == null || voucher.getActualValue() <= 0) {
             return BigDecimal.ZERO;
         }
-        return BigDecimal.valueOf(voucher.getPayValue())
+        return BigDecimal.valueOf(voucher.getActualValue())
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
     }
 
@@ -258,8 +283,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new RuntimeException("校验参数缺失");
         }
         VoucherOrder vo = getById(dto.getVoucherOrderId());
-        if (vo == null || !vo.getUserId().equals(dto.getUserId())) {
-            throw new RuntimeException("优惠券不存在或不属于当前用户");
+        // 两种语义必须分开报：「券查不到」是数据问题（被删/传错 id），「不属于你」是越权或串号，
+        // 合并成一句话时线上只能看到"不存在或不属于"，排查方向完全没法收敛。
+        if (vo == null) {
+            throw new RuntimeException("优惠券不存在");
+        }
+        if (!vo.getUserId().equals(dto.getUserId())) {
+            throw new RuntimeException("优惠券不属于当前用户");
         }
         if (vo.getStatus() == null || (vo.getStatus() != 1 && vo.getStatus() != 2)) {
             throw new RuntimeException("优惠券不可用");

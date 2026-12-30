@@ -35,7 +35,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
 
         // 3. 转换为 DTO
         List<ProductDTO> dtos = list.stream()
-                .map(product -> BeanUtil.copyProperties(product, ProductDTO.class))
+                .map(this::toDTO)
                 .collect(Collectors.toList());
 
         // 4. 计算下一次的游标 (minId)
@@ -58,6 +58,45 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product> impl
         }
 
         // 2. 返回 DTO
-        return BeanUtil.copyProperties(product, ProductDTO.class);
+        return toDTO(product);
+    }
+
+    /**
+     * 实体 → DTO。
+     *
+     * <p>对外暴露的 {@code stock} 是**可用库存**（总库存 − 锁定库存），而不是表里的 stock 列。
+     * 用户看到的、能下单的数量必须是可用的；被未支付订单占着的那部分不能算进去，
+     * 否则页面显示有货、下单却报库存不足。锁定库存是对内账务概念，不下发。
+     */
+    private ProductDTO toDTO(Product product) {
+        ProductDTO dto = BeanUtil.copyProperties(product, ProductDTO.class);
+        int stock = product.getStock() == null ? 0 : product.getStock();
+        int locked = product.getLockStock() == null ? 0 : product.getLockStock();
+        dto.setStock(Math.max(stock - locked, 0));
+        return dto;
+    }
+
+    @Override
+    public boolean lockStock(Long productId, Integer qty) {
+        if (productId == null || qty == null || qty <= 0) {
+            return false;
+        }
+        return baseMapper.lockStock(productId, qty) > 0;
+    }
+
+    @Override
+    public boolean releaseStock(Long productId, Integer qty) {
+        if (productId == null || qty == null || qty <= 0) {
+            return false;
+        }
+        return baseMapper.releaseStock(productId, qty) > 0;
+    }
+
+    @Override
+    public boolean confirmStock(Long productId, Integer qty) {
+        if (productId == null || qty == null || qty <= 0) {
+            return false;
+        }
+        return baseMapper.confirmStock(productId, qty) > 0;
     }
 }

@@ -1,0 +1,239 @@
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  EXCEPTION_IN_PAGE_ERROR (0xc0000006) at pc=0x00007ffafeaf19a9, pid=187736, tid=191120
+#
+# JRE version:  (17.0.12+8) (build )
+# Java VM: Java HotSpot(TM) 64-Bit Server VM (17.0.12+8-LTS-286, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, windows-amd64)
+# Problematic frame:
+# C  [VCRUNTIME140.dll+0x19a9]
+#
+# No core dump will be written. Minidumps are not enabled by default on client versions of Windows
+#
+#
+
+---------------  S U M M A R Y ------------
+
+Command Line: -Dclassworlds.conf=E:/study/java/apache-maven-3.9.9/bin/m2.conf -Dmaven.home=E:/study/java/apache-maven-3.9.9 -Dlibrary.jansi.path=E:/study/java/apache-maven-3.9.9/lib/jansi-native -Dmaven.multiModuleProjectDirectory=E:/study/javaCode/springboot/IntellRecipe org.codehaus.plexus.classworlds.launcher.Launcher -B -pl intellrecipe-gateway clean package -DskipTests
+
+Host: 12th Gen Intel(R) Core(TM) i5-12500H, 16 cores, 15G,  Windows 11 , 64 bit Build 26100 (10.0.26100.7019)
+Time: Mon Nov 30 16:39:57 2026  Windows 11 , 64 bit Build 26100 (10.0.26100.7019) elapsed time: 0.017517 seconds (0d 0h 0m 0s)
+
+---------------  T H R E A D  ---------------
+
+Current thread is native thread
+
+Stack: [0x0000007f0b300000,0x0000007f0b400000],  sp=0x0000007f0b3ff670,  free space=1021k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  [VCRUNTIME140.dll+0x19a9]
+V  [jvm.dll+0x69bc13]
+V  [jvm.dll+0x69a817]
+V  [jvm.dll+0x69a3ce]
+V  [jvm.dll+0x3676e7]
+V  [jvm.dll+0x78b7e1]
+V  [jvm.dll+0x3ec83f]
+V  [jvm.dll+0x3ee471]
+C  [jli.dll+0x5297]
+C  [ucrtbase.dll+0x37b0]
+C  [KERNEL32.DLL+0x2e8d7]
+C  [ntdll.dll+0x8c53c]
+
+
+siginfo: EXCEPTION_IN_PAGE_ERROR (0xc0000006), writing address 0x0000021bc3ee0000
+
+
+Registers:
+RAX=0x0000000000000000, RBX=0x0000021bc3ee0000, RCX=0x0000000000010000, RDX=0x0000000000000000
+RSP=0x0000007f0b3ff670, RBP=0x0000021bc4779310, RSI=0x0000021bc210c690, RDI=0x0000021bc3ee0000
+R8 =0x0000000000010000, R9 =0x0000021bc3ee0000, R10=0x00007ffafeaf0000, R11=0x0000000000000000
+R12=0x0000000000000001, R13=0x00007ffaa1fa2730, R14=0x0000021bc203ddf0, R15=0x0000000000010000
+RIP=0x00007ffafeaf19a9, EFLAGS=0x0000000000010202
+
+
+Top of Stack: (sp=0x0000007f0b3ff670)
+0x0000007f0b3ff670:   0000000000000000 00007ffaa1cdbc13
+0x0000007f0b3ff680:   0000021bc4779310 0000021b00000000
+0x0000007f0b3ff690:   0000021bc210c690 0000000000000268
+0x0000007f0b3ff6a0:   0000000000010000 0000007f0b3ff6c0
+0x0000007f0b3ff6b0:   0000007f0b3ff940 0000000000000104
+0x0000007f0b3ff6c0:   0000000000000103 0000021bc4779316
+0x0000007f0b3ff6d0:   00007ffa00000101 0000021bc2010000
+0x0000007f0b3ff6e0:   0000007f0b3ff8b0 00007ffb2171cca4
+0x0000007f0b3ff6f0:   0000021b00000002 0000000000000000
+0x0000007f0b3ff700:   0000021bc4776ef0 0000000000000060
+0x0000007f0b3ff710:   0000021bc206ee80 0000021bc1ee0cc0
+0x0000007f0b3ff720:   0000021b005c3a43 0000000000000000
+0x0000007f0b3ff730:   0000000000000000 0000000000000000
+0x0000007f0b3ff740:   0000000000000060 0000021bc2010000
+0x0000007f0b3ff750:   0000000000000006 0000000000000040
+0x0000007f0b3ff760:   0000000000000058 00007ffb00000000 
+
+Instructions: (pc=0x00007ffafeaf19a9)
+0x00007ffafeaf18a9:   49 03 c8 0f 10 44 11 f0 48 83 e9 10 49 83 e8 10
+0x00007ffafeaf18b9:   f6 c1 0f 74 17 48 8b c1 48 83 e1 f0 0f 10 c8 0f
+0x00007ffafeaf18c9:   10 04 11 0f 11 08 4c 8b c1 4d 2b c3 4d 8b c8 49
+0x00007ffafeaf18d9:   c1 e9 07 74 6f 0f 29 01 eb 14 66 66 66 66 66 0f
+0x00007ffafeaf18e9:   1f 84 00 00 00 00 00 0f 29 41 10 0f 29 09 0f 10
+0x00007ffafeaf18f9:   44 11 f0 0f 10 4c 11 e0 48 81 e9 80 00 00 00 0f
+0x00007ffafeaf1909:   29 41 70 0f 29 49 60 0f 10 44 11 50 0f 10 4c 11
+0x00007ffafeaf1919:   40 49 ff c9 0f 29 41 50 0f 29 49 40 0f 10 44 11
+0x00007ffafeaf1929:   30 0f 10 4c 11 20 0f 29 41 30 0f 29 49 20 0f 10
+0x00007ffafeaf1939:   44 11 10 0f 10 0c 11 75 ae 0f 29 41 10 49 83 e0
+0x00007ffafeaf1949:   7f 0f 28 c1 4d 8b c8 49 c1 e9 04 74 1a 66 66 0f
+0x00007ffafeaf1959:   1f 84 00 00 00 00 00 0f 11 01 48 83 e9 10 0f 10
+0x00007ffafeaf1969:   04 11 49 ff c9 75 f0 49 83 e0 0f 74 08 41 0f 10
+0x00007ffafeaf1979:   0a 41 0f 11 0b 0f 11 01 49 8b c3 c3 cc cc cc cc
+0x00007ffafeaf1989:   cc cc cc cc cc cc cc cc cc cc cc cc cc 66 66 0f
+0x00007ffafeaf1999:   1f 84 00 00 00 00 00 57 8b c2 48 8b f9 49 8b c8
+0x00007ffafeaf19a9:   f3 aa 49 8b c1 5f c3 cc cc cc cc cc cc 66 66 0f
+0x00007ffafeaf19b9:   1f 84 00 00 00 00 00 48 8b c1 4c 8b c9 4c 8d 15
+0x00007ffafeaf19c9:   33 e6 ff ff 0f b6 d2 49 bb 01 01 01 01 01 01 01
+0x00007ffafeaf19d9:   01 4c 0f af da 66 49 0f 6e c3 49 83 f8 0f 0f 87
+0x00007ffafeaf19e9:   83 00 00 00 0f 1f 00 49 03 c8 47 8b 8c 82 b0 80
+0x00007ffafeaf19f9:   01 00 4d 03 ca 41 ff e1 4c 89 59 f1 44 89 59 f9
+0x00007ffafeaf1a09:   66 44 89 59 fd 44 88 59 ff c3 4c 89 59 f2 44 89
+0x00007ffafeaf1a19:   59 fa 66 44 89 59 fe c3 66 66 66 66 66 66 66 0f
+0x00007ffafeaf1a29:   1f 84 00 00 00 00 00 4c 89 59 f3 44 89 59 fb 44
+0x00007ffafeaf1a39:   88 59 ff c3 0f 1f 00 4c 89 59 f4 44 89 59 fc c3
+0x00007ffafeaf1a49:   4c 89 59 f5 66 44 89 59 fd 44 88 59 ff c3 4c 89
+0x00007ffafeaf1a59:   59 f7 44 88 59 ff c3 4c 89 59 f6 66 44 89 59 fe
+0x00007ffafeaf1a69:   c3 4c 89 59 f8 c3 90 66 0f 6c c0 49 83 f8 20 77
+0x00007ffafeaf1a79:   0c f3 0f 7f 01 f3 42 0f 7f 44 01 f0 c3 83 3d 8b
+0x00007ffafeaf1a89:   45 01 00 03 0f 82 dd 01 00 00 4c 3b 05 86 45 01
+0x00007ffafeaf1a99:   00 76 16 4c 3b 05 85 45 01 00 77 0d f6 05 10 49 
+
+
+
+---------------  P R O C E S S  ---------------
+
+VM state: not at safepoint (not fully initialized)
+
+VM Mutex/Monitor currently owned by a thread: None
+
+Heap address: 0x0000000000000000, size: 0 MB, Compressed Oops mode: 32-bit
+
+CDS archive(s) mapped at: [0x0000000000000000-0x0000000000000000-0x0000000000000000), size 0, SharedBaseAddress: 0x0000000800000000, ArchiveRelocationMode: 1.
+Narrow klass base: 0x0000000000000000, Narrow klass shift: 0, Narrow klass range: 0x0
+
+GC Precious Log:
+<Not initialized>
+
+Deoptimization events (0 events):
+No events
+
+Classes unloaded (0 events):
+No events
+
+Classes redefined (0 events):
+No events
+
+Internal exceptions (0 events):
+No events
+
+VM Operations (0 events):
+No events
+
+Events (0 events):
+No events
+
+
+Dynamic libraries:
+0x00007ff6eb690000 - 0x00007ff6eb6a0000 	E:\JAVA17\bin\java.exe
+0x00007ffb21700000 - 0x00007ffb21968000 	C:\WINDOWS\SYSTEM32\ntdll.dll
+0x00007ffb212b0000 - 0x00007ffb21379000 	C:\WINDOWS\System32\KERNEL32.DLL
+0x00007ffb1edb0000 - 0x00007ffb1f1a8000 	C:\WINDOWS\System32\KERNELBASE.dll
+0x00007ffb1eaf0000 - 0x00007ffb1ec3b000 	C:\WINDOWS\System32\ucrtbase.dll
+0x00007ffb04980000 - 0x00007ffb04999000 	E:\JAVA17\bin\jli.dll
+0x00007ffafeaf0000 - 0x00007ffafeb0b000 	E:\JAVA17\bin\VCRUNTIME140.dll
+0x00007ffb1f950000 - 0x00007ffb1fa04000 	C:\WINDOWS\System32\ADVAPI32.dll
+0x00007ffb1fc10000 - 0x00007ffb1fcb9000 	C:\WINDOWS\System32\msvcrt.dll
+0x00007ffb20dd0000 - 0x00007ffb20e76000 	C:\WINDOWS\System32\sechost.dll
+0x00007ffb1f4a0000 - 0x00007ffb1f5b8000 	C:\WINDOWS\System32\RPCRT4.dll
+0x00007ffb214a0000 - 0x00007ffb21667000 	C:\WINDOWS\System32\USER32.dll
+0x00007ffb1ec40000 - 0x00007ffb1ec67000 	C:\WINDOWS\System32\win32u.dll
+0x00007ffaf9270000 - 0x00007ffaf9504000 	C:\WINDOWS\WinSxS\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.7019_none_3e06ffa0e335b8a8\COMCTL32.dll
+0x00007ffb20d90000 - 0x00007ffb20dbb000 	C:\WINDOWS\System32\GDI32.dll
+0x00007ffb1e850000 - 0x00007ffb1e97c000 	C:\WINDOWS\System32\gdi32full.dll
+0x00007ffb1ed00000 - 0x00007ffb1eda3000 	C:\WINDOWS\System32\msvcp_win.dll
+0x00007ffb17a50000 - 0x00007ffb17a5b000 	C:\WINDOWS\SYSTEM32\VERSION.dll
+0x00007ffb20f40000 - 0x00007ffb20f71000 	C:\WINDOWS\System32\IMM32.DLL
+0x00007ffad4880000 - 0x00007ffad4980000 	G:\WorkBuddy\resources\app.asar.unpacked\cli\vendor\sandbox\5.9.4\tsbx.dll
+0x00007ffb21420000 - 0x00007ffb21494000 	C:\WINDOWS\System32\WS2_32.dll
+0x00007ffb20330000 - 0x00007ffb20a7f000 	C:\WINDOWS\System32\SHELL32.dll
+0x00007ffb1e980000 - 0x00007ffb1eaeb000 	C:\WINDOWS\System32\wintypes.dll
+0x00007ffb1f5c0000 - 0x00007ffb1f94b000 	C:\WINDOWS\System32\combase.dll
+0x00007ffb20af0000 - 0x00007ffb20c87000 	C:\WINDOWS\System32\ole32.dll
+0x00007ffb1cfe0000 - 0x00007ffb1d10c000 	C:\WINDOWS\SYSTEM32\dnsapi.dll
+0x00007ffb1cfa0000 - 0x00007ffb1cfd4000 	C:\WINDOWS\SYSTEM32\IPHLPAPI.DLL
+0x00007ffb21230000 - 0x00007ffb2123a000 	C:\WINDOWS\System32\NSI.dll
+0x00007ffb17aa0000 - 0x00007ffb17bc8000 	C:\WINDOWS\SYSTEM32\winhttp.dll
+0x00007ffb16c60000 - 0x00007ffb16c6c000 	E:\JAVA17\bin\vcruntime140_1.dll
+0x00007ffade740000 - 0x00007ffade7ce000 	E:\JAVA17\bin\msvcp140.dll
+0x00007ffaa1640000 - 0x00007ffaa2220000 	E:\JAVA17\bin\server\jvm.dll
+0x00007ffb20f30000 - 0x00007ffb20f38000 	C:\WINDOWS\System32\PSAPI.DLL
+0x00007ffaf4a30000 - 0x00007ffaf4a3a000 	C:\WINDOWS\SYSTEM32\WSOCK32.dll
+0x00007ffb140d0000 - 0x00007ffb14105000 	C:\WINDOWS\SYSTEM32\WINMM.dll
+0x00007ffb1d6f0000 - 0x00007ffb1d70b000 	C:\WINDOWS\SYSTEM32\kernel.appcore.dll
+0x00007ffb16c10000 - 0x00007ffb16c1a000 	E:\JAVA17\bin\jimage.dll
+0x00007ffb1c8e0000 - 0x00007ffb1cb22000 	C:\WINDOWS\SYSTEM32\DBGHELP.DLL
+0x00007ffb20c90000 - 0x00007ffb20d67000 	C:\WINDOWS\System32\OLEAUT32.dll
+0x00007ffaeb6b0000 - 0x00007ffaeb6ec000 	C:\WINDOWS\SYSTEM32\dbgcore.DLL
+0x00007ffb1f3f0000 - 0x00007ffb1f495000 	C:\WINDOWS\System32\bcryptPrimitives.dll
+
+dbghelp: loaded successfully - version: 4.0.5 - missing functions: none
+symbol engine: initialized successfully - sym options: 0x614 - pdb path: .;E:\JAVA17\bin;C:\WINDOWS\SYSTEM32;C:\WINDOWS\WinSxS\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.7019_none_3e06ffa0e335b8a8;G:\WorkBuddy\resources\app.asar.unpacked\cli\vendor\sandbox\5.9.4;E:\JAVA17\bin\server
+
+VM Arguments:
+jvm_args: -Dclassworlds.conf=E:/study/java/apache-maven-3.9.9/bin/m2.conf -Dmaven.home=E:/study/java/apache-maven-3.9.9 -Dlibrary.jansi.path=E:/study/java/apache-maven-3.9.9/lib/jansi-native -Dmaven.multiModuleProjectDirectory=E:/study/javaCode/springboot/IntellRecipe 
+java_command: org.codehaus.plexus.classworlds.launcher.Launcher -B -pl intellrecipe-gateway clean package -DskipTests
+java_class_path (initial): E:/study/java/apache-maven-3.9.9/boot/plexus-classworlds-2.8.0.jar
+Launcher Type: SUN_STANDARD
+
+[Global flags]
+     uint ConcGCThreads                            = 3                                         {product} {ergonomic}
+     uint G1ConcRefinementThreads                  = 13                                        {product} {ergonomic}
+    uintx GCDrainStackTargetSize                   = 64                                        {product} {ergonomic}
+   size_t InitialHeapSize                          = 262223104                                 {product} {ergonomic}
+   size_t MarkStackSize                            = 4194304                                   {product} {ergonomic}
+   size_t MaxHeapSize                              = 4195569664                                {product} {ergonomic}
+   size_t MinHeapSize                              = 6815736                                   {product} {ergonomic}
+    uintx ReservedCodeCacheSize                    = 251658240                              {pd product} {ergonomic}
+     bool SegmentedCodeCache                       = true                                      {product} {ergonomic}
+     bool UseCompressedClassPointers               = true                           {product lp64_product} {ergonomic}
+     bool UseCompressedOops                        = true                           {product lp64_product} {ergonomic}
+     bool UseG1GC                                  = true                                      {product} {ergonomic}
+     bool UseLargePagesIndividualAllocation        = false                                  {pd product} {ergonomic}
+
+Logging:
+Log output configuration:
+ #0: stdout all=warning uptime,level,tags
+ #1: stderr all=off uptime,level,tags
+
+Environment Variables:
+JAVA_HOME=E:/JAVA17
+CLASSPATH=.;E:\JAVA17\lib\dt.jar;E:\JAVA17\lib\tools.jar;
+PATH=G;E:\WorkBuddy\resources\app.asar.unpacked\cli\vendor\shim\safe-bin;C:\Users\ASUS\.workbuddy\binaries\node\versions\22.22.2-6;C:\Users\ASUS\.workbuddy\binaries\node\versions\.locks;C:\Users\ASUS\.workbuddy\binaries\python\versions\3.13.12;C:\Users\ASUS\.workbuddy\binaries\node\cli-connector-packages;C:\Users\ASUS\.workbuddy\external-packages\pdf-cli;G;E:\WorkBuddy\resources\app.asar.unpacked\cli\vendor\shim\safe-bin;G:\WorkBuddy\resources\vendor\PortableGit\mingw64\bin;G:\WorkBuddy\resources\vendor\PortableGit\usr\bin;C:\Users\ASUS\bin;G:\WorkBuddy\resources\app.asar.unpacked\cli\vendor\shim\safe-bin;C:\Users\ASUS\.workbuddy\plugins\cache\workbuddy-builtin\weixinpay\1.6.110\bin;C:\Users\ASUS\.workbuddy\plugins\cache\workbuddy-builtin\tencent-pptx\v20260727\bin;C:\Users\ASUS\.workbuddy\binaries\node\versions\22.22.2-6;C:\Users\ASUS\.workbuddy\binaries\node\versions\.locks;C:\Users\ASUS\.workbuddy\binaries\python\versions\3.13.12;C:\Users\ASUS\.workbuddy\binaries\node\cli-connector-packages;C:\Users\ASUS\.workbuddy\external-packages\pdf-cli;C:\Users\ASUS\.workbuddy\binaries\node\versions\22.22.2-6;C:\Users\ASUS\.workbuddy\binaries\node\versions\.locks;C:\Python314\Scripts\;C:\Python314\;C:\Program Files (x86)\VMware\VMware Workstation\bin\;C:\Windows\system32;E:\JAVA17\bin;E:\JAVA17\jre\bin;C:\Users\ASUS\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\LocalCache\local-packages\Python312\Scripts;C:\Program Files\MySQL\MySQL Server 8.0\bin;C:\Program Files\NVIDIA Corporation\NVIDIA app\NvDLISR;C:\Windows\System32\OpenSSH;C:\WINDOWS\System32\OpenSSH\;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0\;E:\nvm;E:\nodejs;E:\ffmpeg-7.0.2-essentials_build\bin;E:\study\java\apache-maven-3.9.9\bin;C:\Program Files\dotnet\;C:\Program Files (x86)\NVIDIA Corporation\PhysX\Common;G:\Redis;D:\bin;G:\QT\6.5.3\msvc2019_64\bin\qmake.exe;G:\Git\cmd;G:\Nodejs\;C:\ProgramData\chocolatey\bin;G:\TortoiseSVN\bin;C:\P
+USERNAME=ASUS
+LANG=en_US.UTF-8
+LC_ALL=C.UTF-8
+OS=Windows_NT
+PROCESSOR_IDENTIFIER=Intel64 Family 6 Model 154 Stepping 3, GenuineIntel
+
+
+
+---------------  S Y S T E M  ---------------
+
+OS:
+ Windows 11 , 64 bit Build 26100 (10.0.26100.7019)
+OS uptime: 12 days 2:53 hours
+
+CPU: total 16 (initial active 16) 
+
+Memory: 4k page, system-wide physical 16004M (2780M free)
+TotalPageFile size 41211M (AvailPageFile size 12183M)
+current process WorkingSet (physical memory assigned to process): 14M, peak: 14M
+current process commit charge ("private bytes"): 4M, peak: 4M
+
+vm_info: Java HotSpot(TM) 64-Bit Server VM (17.0.12+8-LTS-286) for windows-amd64 JRE (17.0.12+8-LTS-286), built on Jun  5 2024 06:46:59 by "mach5one" with MS VC++ 17.6 (VS2022)
+
+END.

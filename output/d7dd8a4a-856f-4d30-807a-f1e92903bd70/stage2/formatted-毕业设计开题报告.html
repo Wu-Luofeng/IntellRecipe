@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="docx-page-size" content="A4">
+  <title>华南师范大学本科毕业设计（论文）开题报告</title>
+  <style>
+  /* 页面规则：正文页脚居中页码（Word PAGE 域），封面命名页无家具 */
+  @page {
+    @bottom-center { content: counter(page); }
+  }
+  @page cover {
+    @bottom-center { content: none; }
+  }
+  section[role="cover"] { page: cover; }
+
+  :root {
+    /* 学术论文主题（academic-paper）设计令牌 */
+    --ff-heading: 黑体, SimHei;
+    --ff-body: 宋体, SimSun;
+    --fs-cover-school: 26pt;
+    --fs-cover-title: 20pt;
+    --fs-h1: 15pt;
+    --fs-h2: 14pt;
+    --fs-h3: 12pt;
+    --fs-body: 12pt;
+    --fs-small: 10.5pt;
+    --lh-body: 1.5;
+    --fw-bold: bold;
+    --fw-normal: normal;
+    --color-text: #000000;
+    --color-muted: #444444;
+    --color-border: #000000;
+    --color-bg: #ffffff;
+    --spacing-zero: 0;
+    --spacing-paragraph: 0.5em;
+    --spacing-section: 1.5em;
+    --spacing-block: 1em;
+    --spacing-indent: 2em;
+    --spacing-cell: 0.3em 0.8em;
+    --margin-page: 2.5cm;
+    --page-content-width: 16cm;
+  }
+
+  body {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--color-text);
+    background: var(--color-bg);
+    max-width: var(--page-content-width);
+    margin-left: auto;
+    margin-right: auto;
+    padding: var(--margin-page);
+  }
+
+  p, li, td, th, caption {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--color-text);
+  }
+
+  h1, h2, h3 {
+    font-family: var(--ff-heading);
+    font-weight: var(--fw-bold);
+    color: var(--color-text);
+    line-height: var(--lh-body);
+  }
+  h1 { font-size: var(--fs-h1); margin-top: var(--spacing-section); margin-bottom: var(--spacing-block); }
+  h2 { font-size: var(--fs-h2); margin-top: var(--spacing-block); margin-bottom: var(--spacing-paragraph); }
+  h3 { font-size: var(--fs-h3); margin-top: var(--spacing-block); margin-bottom: var(--spacing-paragraph); }
+
+  p { margin-bottom: var(--spacing-paragraph); text-indent: var(--spacing-indent); text-align: justify; }
+
+  /* 封面（html4docx 不做继承，每个块自身声明 text-align） */
+  .cover-school { text-align: center; font-family: var(--ff-heading); font-size: var(--fs-cover-school); font-weight: var(--fw-bold); margin-bottom: var(--spacing-section); }
+  .cover-title { text-align: center; font-family: var(--ff-heading); font-size: var(--fs-cover-title); font-weight: var(--fw-bold); margin-top: var(--spacing-section); margin-bottom: var(--spacing-section); }
+  .cover-date { text-align: center; margin-top: var(--spacing-section); }
+  .cover-info-list { border-collapse: collapse; margin-left: auto; margin-right: auto; margin-top: var(--spacing-section); margin-bottom: var(--spacing-section); }
+  .cover-info-list td { padding: var(--spacing-cell); border: none; vertical-align: top; }
+  .cover-info-list td:first-child { text-align: right; white-space: nowrap; font-family: var(--ff-heading); }
+  .cover-info-list td:last-child { text-align: left; }
+
+  /* 课题摘要卡片（左边框强调，文字前导不折叠空格） */
+  .abstract { margin-top: var(--spacing-block); margin-bottom: var(--spacing-section); padding: var(--spacing-block); border-left: 3px solid var(--color-border); }
+  .abstract-heading { font-family: var(--ff-heading); font-weight: var(--fw-bold); margin-bottom: var(--spacing-paragraph); text-indent: var(--spacing-zero); }
+  .abstract-text { text-indent: var(--spacing-indent); text-align: justify; margin-bottom: var(--spacing-paragraph); }
+  .keywords { text-indent: var(--spacing-zero); }
+
+  /* 三线表（仅三条横线，无竖线） */
+  .three-line-table { border-collapse: collapse; width: 100%; margin-top: var(--spacing-block); margin-bottom: var(--spacing-block); }
+  .three-line-table caption { font-size: var(--fs-small); font-weight: var(--fw-bold); margin-bottom: var(--spacing-paragraph); text-align: center; }
+  .three-line-table thead tr:first-child { border-top: 2pt solid var(--color-border); }
+  .three-line-table thead tr:last-child { border-bottom: 1pt solid var(--color-border); }
+  .three-line-table tbody tr:last-child { border-bottom: 2pt solid var(--color-border); }
+  .three-line-table th, .three-line-table td { border-left: none; border-right: none; border-top: none; border-bottom: none; padding: var(--spacing-cell); text-align: left; vertical-align: top; }
+  .three-line-table th { font-weight: var(--fw-bold); }
+
+  /* 参考文献（GB/T 7714，[N] 编号随文） */
+  .references { margin-top: var(--spacing-section); }
+  .reference-list { list-style: none; padding-left: var(--spacing-zero); margin-top: var(--spacing-zero); margin-bottom: var(--spacing-zero); }
+  .reference-item { font-size: var(--fs-small); margin-bottom: var(--spacing-paragraph); text-indent: var(--spacing-zero); text-align: justify; }
+  </style>
+</head>
+<body>
+
+  <!-- 封面页：语义 section（绑定命名页 cover，无页眉页脚页码） -->
+  <section role="cover">
+    <p class="cover-school">华南师范大学</p>
+    <p class="cover-title">本科毕业设计（论文）开题报告</p>
+    <table class="cover-info-list">
+      <tr><td>论文题目</td><td>基于大语言模型智能体的健康饮食电商平台的设计与实现</td></tr>
+      <tr><td>院　　系</td><td>计算机学院</td></tr>
+      <tr><td>专　　业</td><td>计算机科学与技术</td></tr>
+      <tr><td>学生姓名</td><td>伍洛锋</td></tr>
+      <tr><td>学　　号</td><td>（待填）</td></tr>
+      <tr><td>指导教师</td><td>（待填）</td></tr>
+    </table>
+    <p class="cover-date">二〇二六年十月</p>
+  </section>
+
+  <!-- 正文页：语义 section（页码从 1 重起，页脚居中页码） -->
+  <section role="body" data-page-restart="1">
+
+    <div class="abstract" aria-label="摘要">
+      <p class="abstract-heading">&nbsp;&nbsp;课题摘要</p>
+      <p class="abstract-text">&nbsp;&nbsp;本课题面向健康饮食场景，设计并实现一个以大语言模型智能体为核心驱动、覆盖顾客端、商家端与管理员端三端角色并施加细粒度权限控制的电商平台。系统采用 Java Spring Cloud 微服务集群承载电商交易，以 Python 智能体服务承载自然语言交互：设计基于 RBAC 的统一权限体系，实现三端角色隔离与商家数据行级隔离；重点构建权限感知的智能体工具调用机制，将角色权限下沉至工具层以防止智能体越权；构建健康知识库，以检索增强生成与实时业务数据双通道供给知识，缓解大模型幻觉；辅以对话记忆、个性化画像与安全护栏。课题完成后将形成可部署运行的完整系统、智能体质量与权限安全的量化评估结果，为大模型与微服务融合的垂直场景应用落地提供参考。</p>
+      <p class="keywords"><strong>关键词：</strong>大语言模型；智能体；检索增强生成；微服务；权限控制</p>
+    </div>
+
+    <h1>一、选题依据</h1>
+
+    <h2>（一）选题目的与意义</h2>
+    <p>随着《"健康中国 2030"规划纲要》与《国民营养计划（2017—2030 年）》的持续推进，居民健康饮食意识显著增强，饮食健康管理与营养服务的数字化需求快速增长。饮食健康类应用也随之经历了从"记录工具"向"智能服务"的演进：早期的热量记录、食谱浏览类应用功能割裂、智能化程度低，难以理解用户的自然语言需求，更无法将健康建议与实际的食材购买、膳食选择等消费行为打通。</p>
+    <p>与此同时，以大语言模型（Large Language Model, LLM）为代表的生成式人工智能技术取得突破性进展。以 ReAct 为代表的推理—行动协同范式使大模型能够通过工具调用与外部系统交互，检索增强生成（Retrieval-Augmented Generation, RAG）技术为缓解大模型幻觉、注入领域知识提供了有效路径，"智能体（Agent）"正在成为大模型落地应用的主流形态。将智能体技术引入健康饮食场景，有望实现从"被动记录"到"主动服务"的转变：用户以自然语言表达需求，智能体在理解意图后自主查询健康知识、分析个人饮食数据、结合平台商品完成推荐与购买引导。</p>
+    <p>然而，大模型在垂直领域落地仍面临三个现实问题。其一，通用大模型缺乏实时业务数据与权威营养知识，直接用于饮食建议易产生幻觉；其二，智能体代替用户调用业务接口时，若权限体系缺位，将产生"AI 越权"的数据安全风险；智能体安全治理已成为前沿研究方向，但现有成果多集中于通用安全框架与评测基准，权限模型如何在具体业务系统的工程链路中落地，仍有待结合场景的方案设计；其三，现有饮食类智能体研究多为独立的问答或推荐原型，缺乏与电商交易、多角色协同等真实业务闭环的深度融合。</p>
+    <p>本课题面向健康饮食场景，设计并实现一个以大语言模型智能体为核心驱动、覆盖顾客端、商家端与管理员端三端角色并施加细粒度权限控制的电商平台。课题兼具工程实践价值与研究价值：工程上，探索"Java 微服务承载交易一致性、Python 服务承载智能体"的混合架构在本科生可驾驭的工作量边界内的落地路径；研究上，提出并验证权限感知的智能体工具调用机制与检索增强、业务数据融合的知识供给方案，回应智能体安全治理这一前沿关切。</p>
+
+    <h2>（二）国内外研究现状</h2>
+    <p><strong>大语言模型与智能体方面。</strong>Vaswani 等提出的 Transformer 架构奠定了大模型的技术基础，GPT-4 等模型展现出强大的通用语言理解与生成能力。Yao 等提出 ReAct 范式，将链式推理与工具行动交替执行，显著提升了大模型在知识密集型与决策型任务上的表现；Schick 等提出 Toolformer，证明大模型可自主学习工具调用时机与方式。郑逸宁等对大语言模型工具使用的数据集、能力获取方法与应用场景进行了系统综述，指出工具增强生成是智能体研究的核心方向。国内学术界围绕多智能体协同、具身智能等方向亦形成了一批综述成果，智能体研究整体处于快速演进阶段。</p>
+    <p><strong>检索增强与饮食健康应用方面。</strong>Lewis 等提出 RAG 框架，通过检索外部知识改进生成质量，现已成为抑制幻觉的主流手段。在饮食健康领域，Sha 等提出 Yaoshi-RAG，将药食同源知识图谱与 RAG 结合生成个性化膳食建议，使大模型 Hits@1 平均提升 14.5%；Gavai 等构建基于 RAG 的循证营养推荐系统，在 1000 个食谱评估中达到 80.1% 的健康指南依从率；Bagozi 等提出本体增强 RAG 的食品咨询系统，验证了结构化领域知识对检索与推理的增益。上述工作表明"领域知识 + RAG + 大模型"在饮食推荐场景中有效，但均以知识问答或推荐算法为单一目标，未与电商交易系统联动。</p>
+    <p><strong>系统架构与权限控制方面。</strong>Richardson 系统阐述了微服务架构的设计模式，为构建可演进的分布式系统提供了方法论。权限控制方面，Sandhu 等提出的 RBAC（基于角色的访问控制）模型以"用户—角色—权限"解耦授权管理，至今仍是信息系统权限设计的事实标准。将 RBAC 扩展至智能体工具调用场景，即"智能体代表用户行动时权限如何随行"，已有研究提出了通用原则与框架，但面向具体业务系统、覆盖工具注册到调用审计全链路的工程化方案仍不充分，构成本课题的切入点。</p>
+    <p><strong>同类优秀毕业设计实践方面。</strong>调研知网及各高校近年的计算机类优秀毕业设计作品可见，大模型驱动类系统设计课题（如大模型驱动的 AI Agent 交互接口系统、基于边缘 LLM 的交互式教育智能体等）普遍呈现"完整系统实现 + 量化性能测试 + 用户评估"的完整度标准，且选题兼顾学术前沿性与工程实用价值。这为本课题的工作量边界与验收标准提供了参照。</p>
+
+    <h2>（三）发展趋势</h2>
+    <p>综合上述现状，本领域呈现三个趋势：一是智能体工具编排走向规范化与安全化，权限治理、调用审计成为智能体工程化的关键环节；二是 RAG 与结构化知识（知识图谱、本体）深度融合，并向"检索 + 实时业务数据"的多通道知识供给演进；三是"传统微服务 + AI 服务"的混合架构成为大模型落地企业级系统的主流形态。本课题的选题与技术路线与上述趋势一致。</p>
+
+    <h1>二、研究内容</h1>
+    <p>本课题的总体目标是：设计并实现一个"AI 驱动、三端协同、权限可控"的健康饮食电商平台。平台以 Spring Cloud 微服务集群划分用户、商品、优惠券、饮食等业务域，承载商品浏览与搜索、购物车、订单支付、优惠券秒杀、饮食记录等完整业务闭环，配套 MySQL、Redis、RabbitMQ、Elasticsearch、Nacos 等基础设施；在此之上建设三端角色体系，并以大语言模型智能体为核心构建自然语言交互能力。具体研究内容分为五个部分。</p>
+
+    <h2>（一）系统总体设计</h2>
+    <p>完成平台总体架构设计：以 Spring Cloud 微服务集群承载交易与数据一致性，以 Python FastAPI 智能体服务承载自然语言交互，二者经统一网关与契约层协同；前端采用一套 Vue 工程通过角色动态路由渲染三端视图，控制开发与维护成本。技术选型遵循轻量务实原则：以 Elasticsearch 统一承担关键词检索与语义向量混合检索，以 Redis 承担分布式会话与对话记忆，避免为单一能力引入独立向量数据库或重型智能体编排框架，降低系统复杂度与部署成本。</p>
+
+    <h2>（二）三端应用与 RBAC 权限控制</h2>
+    <p>构建"用户—角色—权限"三级权限模型，区分操作权限（可调用的功能）与数据权限（可访问的数据范围），主要角色包括顾客、商家与管理员。认证层采用"Redis + Token"分布式会话，在网关统一鉴权，接口层以注解方式声明权限要求，前端依据角色动态生成路由与菜单。三端功能规划如下：</p>
+    <table class="three-line-table">
+      <caption>表 1　三端功能规划</caption>
+      <thead>
+        <tr><th>端</th><th>核心功能</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>顾客端</td><td>食材与商品浏览、全文搜索、购物车、订单与支付、优惠券秒杀、饮食记录、AI 健康助手</td></tr>
+        <tr><td>商家端</td><td>商品与库存管理、订单管理、优惠券发放、经营数据看板、AI 经营问答</td></tr>
+        <tr><td>管理员端</td><td>用户与商家管理、内容与资质审核、角色与权限配置、平台运营统计、AI 数据问答</td></tr>
+      </tbody>
+    </table>
+    <p>重点解决两个问题：一是跨微服务的权限校验一致性问题，避免各服务重复实现鉴权逻辑导致策略漂移；二是商家数据的行级隔离问题，确保商家只能访问本店铺的商品、订单与经营数据。</p>
+
+    <h2>（三）大语言模型智能体核心能力建设（课题重点）</h2>
+    <p>本部分是课题的核心与重点，包含四项内容。</p>
+    <p><strong>其一，权限感知的工具调用机制（核心研究点）。</strong>智能体服务的每个工具（对应后端业务接口）在注册时声明所需权限标识与数据范围策略；智能体代表某用户执行时，先按该用户角色过滤可用工具集合，再在调用时强制注入用户身份上下文，使返回数据按其数据权限自动收敛，最后对全部工具调用记录审计日志。该机制将 RBAC 从"人调接口"扩展到"AI 代理调用"，从源头防止智能体越权访问他人数据或执行越权操作。</p>
+    <p><strong>其二，检索增强的健康知识供给。</strong>构建涵盖膳食指南要点、食物营养成分、常见饮食禁忌等内容的健康知识库（规模控制在数百至千条文档，来自权威公开资料整理）；基于 Elasticsearch 实现"关键词检索 + 语义向量检索"的混合召回与重排；检索结果与用户饮食记录、平台商品数据等实时业务信息共同注入生成上下文，回答附带知识来源引用，兼顾专业性与可解释性。</p>
+    <p><strong>其三，对话记忆与个性化。</strong>实现多会话管理，以 Redis 维护会话上下文，长对话采用摘要压缩策略控制上下文长度；将用户健康画像（身高、体重、健康目标、忌口等）作为个性化参数融入对话与推荐，支持智能体在对话中引导新用户完善画像。</p>
+    <p><strong>其四，安全护栏。</strong>设计医疗边界拒答策略（对疾病诊断类问题提示就医而非给出建议）、输入输出敏感内容过滤，以及单用户工具调用频次与配额限制，保障服务稳定与合规。</p>
+
+    <h2>（四）业务功能完善与系统集成</h2>
+    <p>实现商家端与管理员端业务功能，将智能体能力嵌入三端：顾客端提供"健康助手"对话入口（营养问答、个性化菜品推荐、购物引导），商家端提供经营数据自然语言问答，管理员端提供平台数据问答，形成智能体与业务的完整闭环。</p>
+
+    <h2>（五）系统测试与评估</h2>
+    <p>设计四类测试：一是三端功能测试，覆盖主要业务用例；二是权限安全测试，构造水平越权与垂直越权用例验证权限机制（含通过智能体发起的越权尝试）；三是智能体质量评估，构建约 200 条饮食健康问答评测集，对比"纯大模型"与"检索增强 + 权限感知"方案在回答准确率、幻觉率与引用命中率上的差异；四是性能测试，覆盖秒杀并发场景与智能体响应延迟。</p>
+    <p><strong>预期结果：</strong>一套可部署运行的完整系统（三端前端、微服务集群、智能体服务）；权限感知智能体工具调用框架及其在健康饮食场景的验证结果；测试与评估报告；符合规范的毕业论文。</p>
+
+    <h1>三、研究方法、手段及步骤</h1>
+
+    <h2>（一）研究方法</h2>
+    <p><strong>文献研究法</strong>：系统检索知网、Web of Science 等数据库中大模型智能体、检索增强生成、饮食推荐与微服务架构相关文献，形成技术选型与方案设计依据。<strong>原型法与迭代开发</strong>：采用"总体设计—增量迭代—持续集成"的工程方法，每个迭代交付可运行的功能子集，控制整体风险。<strong>实验对比法</strong>：围绕智能体核心能力设计消融实验（是否启用 RAG、是否启用权限过滤），以量化指标验证各机制的有效性。<strong>测试验证法</strong>：以功能、安全、质量、性能四类测试对系统进行综合验证。</p>
+
+    <h2>（二）技术手段</h2>
+    <p>后端采用 Java 8 + Spring Boot / Spring Cloud 技术栈（Nacos 注册与配置中心、Gateway 统一网关、OpenFeign 服务间调用、Sentinel 流量控制），数据层使用 MySQL、Redis、RabbitMQ 与 Elasticsearch；智能体服务采用 Python + FastAPI 独立部署，通过 ReAct 循环驱动大模型（调用 DeepSeek 等国产大模型 API）完成推理与工具调用；前端采用 Vue + Element Plus 单工程多角色路由方案；系统以 Docker 容器化部署于云服务器。</p>
+
+    <h2>（三）研究步骤与工作计划</h2>
+    <p>课题研究分为六个阶段，与学校毕业设计工作节奏对齐，总体安排如下。</p>
+    <table class="three-line-table">
+      <caption>表 2　毕业设计（论文）工作计划</caption>
+      <thead>
+        <tr><th>阶段</th><th>时间</th><th>工作内容</th><th>预期结果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>2026.11 — 2026.12</td><td>文献调研与需求分析；总体架构与数据库设计；开题答辩</td><td>开题报告；需求分析与总体设计文档</td></tr>
+        <tr><td>2</td><td>2026.12 — 2027.01</td><td>统一认证与 RBAC 权限模型实现；权限校验中间件；三端前端框架搭建</td><td>权限体系可运行；三端基础框架</td></tr>
+        <tr><td>3</td><td>2027.01 — 2027.02</td><td>商家端与管理员端业务功能开发；数据隔离与审核流程</td><td>三端核心业务功能可用</td></tr>
+        <tr><td>4</td><td>2027.02 — 2027.03</td><td>智能体核心能力开发：权限感知工具层、RAG 知识库与混合检索、对话记忆、安全护栏</td><td>智能体核心能力上线</td></tr>
+        <tr><td>5</td><td>2027.03 — 2027.04</td><td>系统联调；功能、权限安全、智能体质量与性能测试；优化</td><td>测试与评估报告；优化后的完整系统</td></tr>
+        <tr><td>6</td><td>2027.04 — 2027.05</td><td>毕业论文撰写与修改；答辩准备</td><td>毕业论文定稿；完成答辩</td></tr>
+      </tbody>
+    </table>
+    <p>起止工作时间：2026 年 11 月 — 2027 年 5 月；预计答辩时间：2027 年 5 月。</p>
+
+    <h1>四、创新之处</h1>
+    <p><strong>其一，提出权限感知的智能体工具调用机制。</strong>传统系统的接口鉴权以"路由边界 + 显式参数校验"为基础，而智能体的工具调用由大模型推理动态生成，面临提示注入诱导、参数越界等新型风险，既有鉴权手段难以直接适用。本课题将 RBAC 权限模型下沉至智能体工具层，形成覆盖"工具注册时声明权限标识与数据范围、调用前按角色过滤工具集并强制绑定调用者身份、调用后返回数据按数据权限收敛并全程审计留痕"的全链路机制，从机制上防止"AI 越权"。该机制与具体业务解耦，可迁移至同类"智能体 + 业务系统"场景。</p>
+    <p><strong>其二，形成面向健康饮食场景的可信智能体应用方案。</strong>针对大模型在垂直领域易幻觉、难溯源的问题，构建"静态知识 + 动态业务数据"双通道知识供给：健康知识经检索增强注入，回答附带来源引用；用户饮食记录、平台商品与订单等实时业务数据经权限感知的工具调用注入。同时以用户健康画像支撑个性化推荐，以医疗边界拒答与调用配额控制保障合规与稳定。该方案将智能体嵌入顾客、商家、管理员三端的真实业务闭环，而非孤立的问答原型，为同类垂直场景的智能体落地提供应用层面的参考。</p>
+
+    <h1>五、参考文献</h1>
+    <div class="references" aria-label="参考文献">
+      <ol class="reference-list">
+        <li class="reference-item">[1] VASWANI A, SHAZEER N, PARMAR N, et al. Attention is all you need[C]//Advances in Neural Information Processing Systems 30. Long Beach: Curran Associates, 2017: 5998-6008.</li>
+        <li class="reference-item">[2] LEWIS P, PEREZ E, PIKTUS A, et al. Retrieval-augmented generation for knowledge-intensive NLP tasks[C]//Advances in Neural Information Processing Systems 33. Vancouver: Curran Associates, 2020: 9459-9474.</li>
+        <li class="reference-item">[3] YAO S, ZHAO J, YU D, et al. ReAct: Synergizing reasoning and acting in language models[C]//Proceedings of the 11th International Conference on Learning Representations (ICLR). Kigali: OpenReview, 2023.</li>
+        <li class="reference-item">[4] SCHICK T, DWIVEDI-YU J, DESSI R, et al. Toolformer: Language models can teach themselves to use tools[C]//Advances in Neural Information Processing Systems 36. New Orleans: Curran Associates, 2023.</li>
+        <li class="reference-item">[5] SANDHU R S, COYNE E J, FEINSTEIN H L, et al. Role-based access control models[J]. IEEE Computer, 1996, 29(2): 38-47.</li>
+        <li class="reference-item">[6] RICHARDSON C. 微服务架构设计模式[M]. 喻勇, 译. 北京: 机械工业出版社, 2019.</li>
+        <li class="reference-item">[7] 郑逸宁, 余镇, 李不凡, 等. 大语言模型的工具使用综述[J]. 自动化学报, 2025, 51(11): 2371-2386.</li>
+        <li class="reference-item">[8] 王文晟, 谭宁, 黄凯, 等. 基于大模型的具身智能系统综述[J]. 自动化学报, 2025, 51(1).</li>
+        <li class="reference-item">[9] SHA H, GONG F, LIU B, et al. Leveraging retrieval-augmented large language models for dietary recommendations with traditional Chinese medicine's medicine food homology: algorithm development and validation[J]. JMIR Medical Informatics, 2025, 13: e75279.</li>
+        <li class="reference-item">[10] GAVAI A K, VAN HILLLEGERSBERG J. AI-driven personalized nutrition: RAG-based digital health solution for obesity and type 2 diabetes[J]. PLOS Digital Health, 2025, 4(5): e0000758.</li>
+        <li class="reference-item">[11] BAGOZI A, BIANCHINI D, GARDA M, et al. Ontology-enhanced RAG for a personalised and sustainable food advisory system[J]. Data & Knowledge Engineering, 2026, 164: 102579.</li>
+        <li class="reference-item">[12] 项亮. 推荐系统实践[M]. 北京: 人民邮电出版社, 2012.</li>
+        <li class="reference-item">[13] OpenAI. GPT-4 technical report[R/OL]. (2023-03-15). https://arxiv.org/abs/2303.08774.</li>
+      </ol>
+    </div>
+
+  </section>
+</body>
+</html>

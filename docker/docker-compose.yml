@@ -11,7 +11,8 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       TZ: Asia/Shanghai
     ports:
-      - "3307:3306" # 映射宿主机3307端口到容器3306，符合application.yml配置
+      # 安全：只绑回环，公网不可达；本地开发走 SSH 隧道（-L 3307:127.0.0.1:3307）
+      - "127.0.0.1:3307:3306"
     volumes:
       - ./mysql/data:/var/lib/mysql
       - ./mysql/conf:/etc/mysql/conf.d
@@ -24,7 +25,8 @@ services:
     container_name: intellrecipe-redis
     restart: always
     ports:
-      - "6379:6379"
+      # 安全：仅回环。曾因 0.0.0.0 + 弱口令被入侵（dir 被改为 /etc/cron.d）
+      - "127.0.0.1:6379:6379"
     volumes:
       - ./redis/data:/data
       - ./redis/conf/redis.conf:/etc/redis/redis.conf
@@ -41,24 +43,32 @@ services:
       - "ES_JAVA_OPTS=${ES_JAVA_OPTS}"
       - "TZ=Asia/Shanghai"
     ports:
-      - "9200:9200"
-      - "9300:9300"
+      # 安全：仅回环。ES 无认证，绝不能暴露公网
+      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:9300:9300"
     volumes:
       - ./es/data:/usr/share/elasticsearch/data
       - ./es/plugins:/usr/share/elasticsearch/plugins   # IK 分词器（版本必须与 ES 镜像一致）
 
-  # Kibana 7.17.24 (Temporarily disabled to save memory)
-  # kibana:
-  #   image: kibana:7.17.24
-  #   container_name: intellrecipe-kibana
-  #   restart: always
-  #   environment:
-  #     - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-  #     - TZ=Asia/Shanghai
-  #   ports:
-  #     - "5601:5601"
-  #   depends_on:
-  #     - elasticsearch
+  # Kibana 7.17.24
+  kibana:
+    image: kibana:7.17.24
+    container_name: intellrecipe-kibana
+    restart: always
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - TZ=Asia/Shanghai
+      # 单机 3.6G 内存，堆锁死 512m 防止把机器挤爆
+      - NODE_OPTIONS=--max-old-space-size=512
+      # 单机内网环境，关闭 xpack 安全认证（端口已限制回环，不对外）
+      - XPACK_SECURITY_ENABLED=false
+      - I18N_LOCALE=zh-CN
+      - SERVER_HOST=0.0.0.0
+    ports:
+      # 安全：仅回环，本地通过 SSH 隧道 -L 5601:127.0.0.1:5601 访问
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      - elasticsearch
 
   # Nacos 2.2.0
   nacos:
@@ -66,9 +76,17 @@ services:
     container_name: intellrecipe-nacos
     environment:
       - MODE=standalone
+      # 内存压到 512m（默认 1g），单机部署下足够
+      - JVM_XMS=256m
+      - JVM_XMX=512m
+      - JVM_XMN=128m
     ports:
-      - "8848:8848"
-      - "9848:9848"
+      # 安全：仅回环
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
+    volumes:
+      # standalone 模式默认用内嵌 derby，不挂载则容器重建即丢配置
+      - ./nacos/data:/home/nacos/data
     restart: always
 
   # RabbitMQ 3.13-management
@@ -81,10 +99,43 @@ services:
       - RABBITMQ_DEFAULT_PASS=${RABBITMQ_DEFAULT_PASS}
       - TZ=Asia/Shanghai
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      # 安全：仅回环，管理台 15672 需经隧道访问
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     volumes:
       - ./rabbitmq/data:/var/lib/rabbitmq
+
+  # ───────────────────────────────────────────────────────────────────────
+  # XXL-JOB 调度中心 2.4.1 —— 整段停用（迁到本机运行），保留供备查
+  #
+  # 为什么不在服务器：执行器是嵌在业务服务里的，业务服务跑在本地开发机，
+  #   没有公网 IP，服务器容器永远无法反向连进来。调度中心必须与执行器同机，
+  #   所以改由 work/start-xxl-job-admin.sh 在本机启动（8088，连隧道 3307）。
+  #
+  # 为什么不用 profiles 保留：服务器上是 docker-compose v1，不认 profiles，
+  #   会直接报 "Unsupported config option" 让整个文件解析失败，比不启动更糟。
+  #
+  # 恢复方式：取消下面注释 → docker-compose up -d xxl-job-admin
+  #   切记同一时间只能有一个调度中心，否则同一任务会被两个中心重复触发。
+  #
+  # xxl-job-admin:
+  #   image: xuxueli/xxl-job-admin:2.4.1
+  #   container_name: intellrecipe-xxljob
+  #   restart: always
+  #   depends_on:
+  #     - mysql
+  #   environment:
+  #     - TZ=Asia/Shanghai
+  #     # 【压缩第一刀】堆固定 128m。admin 不存业务数据，只管调度元信息与日志分页，128m 足够。
+  #     - JAVA_OPTS=-Xms128m -Xmx128m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+UseSerialGC -Xss512k -XX:+ExitOnOutOfMemoryError -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8
+  #     # 【压缩第二刀】triggerpool 默认 fast=200 / slow=100，三百个线程是内存虚高的最大元凶
+  #     # 【压缩第三刀】调度日志保留 30 天改 7 天
+  #     - PARAMS=--server.port=8088 --spring.datasource.url=jdbc:mysql://mysql:3306/xxl_job?useUnicode=true&characterEncoding=UTF-8&autoReconnect=true&serverTimezone=Asia/Shanghai --spring.datasource.username=root --spring.datasource.password=${MYSQL_ROOT_PASSWORD} --spring.datasource.hikari.maximum-pool-size=5 --spring.datasource.hikari.minimum-idle=2 --server.tomcat.threads.max=20 --server.tomcat.threads.min-spare=5 --server.tomcat.accept-count=50 --xxl.job.accessToken=${XXL_JOB_ACCESS_TOKEN} --xxl.job.triggerpool.fast.max=10 --xxl.job.triggerpool.slow.max=5 --xxl.job.logretentiondays=7
+  #   ports:
+  #     - "127.0.0.1:8088:8088"
+  #   volumes:
+  #     - ./xxljob/logs:/data/applogs
+  # ───────────────────────────────────────────────────────────────────────
 
   # Nginx：host 网络，反代本机 127.0.0.1:10010（Gateway）。勿用 bridge+host.docker.internal，易启动解析失败反复 Restarting。
   nginx:

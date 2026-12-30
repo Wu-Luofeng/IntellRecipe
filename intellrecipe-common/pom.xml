@@ -63,6 +63,26 @@
             <artifactId>spring-webmvc</artifactId>
             <scope>provided</scope>
         </dependency>
+        <!-- OpenFeign 核心（仅编译 TraceId 透传拦截器用，运行时由各服务自带的 openfeign 提供） -->
+        <dependency>
+            <groupId>io.github.openfeign</groupId>
+            <artifactId>feign-core</artifactId>
+            <version>11.10</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- RabbitMQ（仅编译 MQ 链路的 traceId 透传，运行时由 item/voucher 服务自带） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- XXL-JOB 执行器（仅编译 XxlJobConfig 用；provided 不会传递给下游服务，
+             真正需要接入执行器的服务要自己显式声明该依赖，这样 gateway 等纯网关模块不会被拖进 netty） -->
+        <dependency>
+            <groupId>com.xuxueli</groupId>
+            <artifactId>xxl-job-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 
     <build>

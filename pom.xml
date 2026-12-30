@@ -39,6 +39,7 @@
     <mysql.version>8.0.28</mysql.version>
     <hutool.version>5.8.25</hutool.version>
     <lombok.version>1.18.24</lombok.version>
+    <xxl-job.version>2.4.1</xxl-job.version>
   </properties>
 
   <dependencyManagement>
@@ -76,6 +77,14 @@
         <groupId>mysql</groupId>
         <artifactId>mysql-connector-java</artifactId>
         <version>${mysql.version}</version>
+      </dependency>
+      <!-- XXL-JOB 执行器核心：只做"接收调度中心指令并执行"，不含调度中心。
+           版本必须与调度中心容器镜像（xuxueli/xxl-job-admin:2.4.1）严格一致，
+           否则执行器注册/回调协议可能不兼容。 -->
+      <dependency>
+        <groupId>com.xuxueli</groupId>
+        <artifactId>xxl-job-core</artifactId>
+        <version>${xxl-job.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
