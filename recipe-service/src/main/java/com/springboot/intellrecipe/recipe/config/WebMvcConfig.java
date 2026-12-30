@@ -20,8 +20,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
         registry.addInterceptor(new RefreshTokenInterceptor(stringRedisTemplate))
                 .addPathPatterns("/**")
                 .order(0);
+        // 菜谱/食材浏览（/recipe/browse/**）是公开页面，未登录也能看
         registry.addInterceptor(new LoginInterceptor())
                 .addPathPatterns("/recipe/**")
+                .excludePathPatterns("/recipe/browse/**")
                 .order(1);
     }
 }

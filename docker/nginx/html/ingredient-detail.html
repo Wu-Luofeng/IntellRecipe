@@ -43,6 +43,16 @@
     .desc-card { background: var(--bg-card); padding: 16px; margin-bottom: 8px; }
     .desc-text { font-size: 14px; color: var(--text-sub); line-height: 1.8; }
 
+    /* 关联菜品 */
+    .rel-scroll { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+    .rel-scroll::-webkit-scrollbar { display: none; }
+    .rel-item { flex-shrink: 0; width: 130px; background: var(--bg); border-radius: var(--radius-sm); overflow: hidden; cursor: pointer; }
+    .rel-img { width: 130px; height: 88px; background: var(--border); display: flex; align-items: center; justify-content: center; font-size: 26px; overflow: hidden; }
+    .rel-img img { width: 100%; height: 100%; object-fit: cover; }
+    .rel-name { font-size: 13px; font-weight: 600; padding: 6px 8px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rel-meta { font-size: 11px; color: var(--text-sub); padding: 0 8px 8px; }
+    .rel-more { font-size: 13px; color: var(--primary); font-weight: 600; text-align: center; padding-top: 12px; cursor: pointer; }
+
     /* 底部操作栏 */
     .buy-bar {
       position: fixed; bottom: 0; left: 0; right: 0;
@@ -114,6 +124,27 @@
         <div class="desc-text">{{ ing.description }}</div>
       </div>
 
+      <!-- 关联菜品：用该食材做的菜谱 -->
+      <div class="desc-card" v-if="related.length || loadingRelated">
+        <div class="section-title">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18" style="color:var(--primary)"><path d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 008 20C19 20 22 3 22 3c-1 2-8 2-8 2H14z"/></svg>
+          关联菜品
+          <span style="font-size:12px;color:var(--text-hint);font-weight:400;margin-left:auto">含「{{ ing.name }}」的做法</span>
+        </div>
+        <div class="rel-scroll" v-if="related.length">
+          <div class="rel-item" v-for="r in related" :key="r.id" @click="goRecipe(r.id)">
+            <div class="rel-img">
+              <img v-if="r.image" :src="r.image" :alt="r.name" loading="lazy">
+              <span v-else>🍲</span>
+            </div>
+            <div class="rel-name">{{ r.name }}</div>
+            <div class="rel-meta">{{ r.cuisineType }} · {{ r.calories }} kcal</div>
+          </div>
+        </div>
+        <div class="desc-text" v-else-if="loadingRelated">加载中…</div>
+        <div class="rel-more" @click="goRecipeList">查看全部 {{ relatedTotal }} 道相关菜谱 ›</div>
+      </div>
+
       <div style="height: 90px;"></div>
     </div>
 
@@ -137,7 +168,7 @@
   <script>
     new Vue({
       el: '#app',
-      data: { ing: {}, error: null, scrolled: false },
+      data: { ing: {}, error: null, scrolled: false, related: [], relatedTotal: 0, loadingRelated: false },
       async created() {
         window.addEventListener('scroll', () => { this.scrolled = window.scrollY > 180; });
         const id = Utils.getParam('id');
@@ -146,12 +177,26 @@
           const res = await axios.get('/api/ingredient/' + id);
           this.ing = res.data?.data || {};
           if (!this.ing.id) this.error = '食材不存在';
+          if (this.ing.id) this.loadRelated(this.ing.id);
         } catch (e) {
           console.error(e);
           this.error = '加载失败，请稍后重试';
         }
       },
       methods: {
+        async loadRelated(id) {
+          this.loadingRelated = true;
+          try {
+            const res = await axios.get('/api/recipe/browse/list', { params: { ingredientId: id, size: 8 } });
+            const data = res.data?.data || {};
+            this.related = data.list || [];
+            this.relatedTotal = data.total || 0;
+          } catch (e) {
+            console.warn('关联菜品加载失败', e);
+          } finally { this.loadingRelated = false; }
+        },
+        goRecipe(id) { location.href = 'recipe-detail.html?id=' + id; },
+        goRecipeList() { location.href = 'recipe-list.html?ingredientId=' + this.ing.id; },
         async addToDiet() {
           if (!Utils.getToken()) {
             sessionStorage.setItem('redirectAfterLogin', location.href);

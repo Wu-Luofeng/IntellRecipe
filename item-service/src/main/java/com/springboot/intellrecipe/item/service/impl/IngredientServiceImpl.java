@@ -361,12 +361,12 @@ public class IngredientServiceImpl extends ServiceImpl<IngredientMapper, Ingredi
     }
 
     private ScrollResult queryFromDb(Integer limit, Long lastId) {
-        // 1. 准备查询条件
+        // 1. 准备查询条件：按 id 升序滚动（基础食材在前，新增的调味/香辛料排在后面，符合"食材大全"浏览习惯）
         LambdaQueryWrapper<Ingredient> queryWrapper = new LambdaQueryWrapper<>();
         if (lastId != null) {
-            queryWrapper.lt(Ingredient::getId, lastId);
+            queryWrapper.gt(Ingredient::getId, lastId);
         }
-        queryWrapper.orderByDesc(Ingredient::getId).last("limit " + limit);
+        queryWrapper.orderByAsc(Ingredient::getId).last("limit " + limit);
 
         // 2. 执行查询
         List<Ingredient> list = list(queryWrapper);
@@ -376,14 +376,14 @@ public class IngredientServiceImpl extends ServiceImpl<IngredientMapper, Ingredi
                 .map(ingredient -> BeanUtil.copyProperties(ingredient, IngredientDTO.class))
                 .collect(Collectors.toList());
 
-        // 4. 计算下一次的游标 (minId)
-        Long minId = null;
+        // 4. 计算下一次的游标（本页最大 id）
+        Long maxId = null;
         if (list != null && !list.isEmpty()) {
-            minId = list.get(list.size() - 1).getId();
+            maxId = list.get(list.size() - 1).getId();
         }
 
         // 5. 返回结果
-        return new ScrollResult(dtos, minId, list == null ? 0 : list.size());
+        return new ScrollResult(dtos, maxId, list == null ? 0 : list.size());
     }
 
     // ==================== 今日推荐食材 ====================

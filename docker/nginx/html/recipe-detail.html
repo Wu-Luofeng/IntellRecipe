@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>菜谱详情 - IntellRecipe</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/theme.css">
+  <style>
+    .floating-header {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      height: var(--header-h); display: flex; align-items: center;
+      padding: 0 12px; transition: background var(--transition);
+    }
+    .floating-header.scrolled { background: var(--bg-card); border-bottom: 1px solid var(--border); }
+    .floating-header .back-btn {
+      width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.88);
+      display: flex; align-items: center; justify-content: center; cursor: pointer; margin-right: 8px;
+      box-shadow: var(--shadow-sm);
+    }
+    .floating-header .page-title { color: transparent; font-size: 16px; font-weight: 600; transition: color var(--transition); }
+    .floating-header.scrolled .page-title { color: var(--text-main); }
+
+    .hero { width: 100%; aspect-ratio: 16/9; background: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 72px; overflow: hidden; }
+    .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .info-card { background: var(--bg-card); padding: 16px; margin-bottom: 8px; }
+    .r-title { font-size: 22px; font-weight: 800; margin-bottom: 8px; }
+    .tags-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .r-desc { font-size: 14px; color: var(--text-sub); line-height: 1.8; }
+
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+    .stat-cell { background: var(--bg); border-radius: var(--radius-sm); padding: 12px 4px; text-align: center; }
+    .stat-val { font-size: 18px; font-weight: 800; color: var(--primary); }
+    .stat-val.accent { color: var(--accent); }
+    .stat-lbl { font-size: 11px; color: var(--text-sub); margin-top: 3px; }
+
+    .section-card { background: var(--bg-card); padding: 16px; margin-bottom: 8px; }
+    .section-title { font-size: 16px; font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
+    .section-title small { font-size: 12px; font-weight: 400; color: var(--text-hint); margin-left: auto; }
+
+    .ing-row {
+      display: flex; align-items: center; gap: 10px; padding: 10px 0;
+      border-bottom: 1px dashed var(--border); cursor: pointer;
+    }
+    .ing-row:last-child { border-bottom: none; }
+    .ing-thumb {
+      width: 42px; height: 42px; border-radius: var(--radius-sm); overflow: hidden;
+      background: var(--bg); flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+    }
+    .ing-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .ing-name { font-size: 14px; font-weight: 600; flex: 1; min-width: 0; }
+    .ing-name span { font-size: 11px; color: var(--text-hint); font-weight: 400; margin-left: 4px; }
+    .ing-amt { font-size: 14px; color: var(--text-main); font-weight: 700; }
+    .ing-kcal { font-size: 11px; color: var(--text-sub); width: 62px; text-align: right; }
+    .arrow { color: var(--text-hint); font-size: 16px; }
+
+    .step { display: flex; gap: 10px; margin-bottom: 14px; }
+    .step:last-child { margin-bottom: 0; }
+    .step-no {
+      width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: #fff;
+      font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .step-text { font-size: 14px; line-height: 1.7; color: var(--text-main); }
+
+    .related-scroll { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+    .related-scroll::-webkit-scrollbar { display: none; }
+    .rel-card {
+      flex-shrink: 0; width: 132px; background: var(--bg); border-radius: var(--radius-sm);
+      overflow: hidden; cursor: pointer;
+    }
+    .rel-cover { width: 132px; height: 88px; background: var(--border); display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 26px; }
+    .rel-cover img { width: 100%; height: 100%; object-fit: cover; }
+    .rel-name { font-size: 13px; font-weight: 600; padding: 6px 8px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rel-meta { font-size: 11px; color: var(--text-sub); padding: 0 8px 8px; }
+
+    .bottom-space { height: 80px; }
+    .bottom-bar {
+      position: fixed; bottom: 0; left: 0; right: 0; background: var(--bg-card);
+      border-top: 1px solid var(--border); padding: 10px 16px; display: flex; gap: 10px; z-index: 50;
+    }
+    .bottom-bar .btn { flex: 1; height: 44px; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div :class="['floating-header', scrolled ? 'scrolled' : '']">
+      <div class="back-btn" onclick="history.length > 1 ? history.back() : location.href='recipe-list.html'">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="21" height="21"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      </div>
+      <span class="page-title">{{ r.name }}</span>
+      <span v-if="r.name" style="font-size:13px;color:var(--primary);font-weight:600;cursor:pointer"
+            @click="goList">更多菜谱</span>
+    </div>
+
+    <div v-if="r.id">
+      <div class="hero">
+        <img v-if="r.image" :src="r.image" :alt="r.name" @error="$event.target.style.display='none'">
+        <span v-else>🍲</span>
+      </div>
+
+      <div class="info-card">
+        <div class="r-title">{{ r.name }}</div>
+        <div class="tags-row">
+          <span class="tag tag-primary" v-if="r.cuisineType">{{ r.cuisineType }}</span>
+          <span class="tag tag-accent" v-for="t in tasteList" :key="t">{{ t }}</span>
+        </div>
+        <div class="r-desc">{{ r.description }}</div>
+        <div class="stats">
+          <div class="stat-cell">
+            <div class="stat-val accent">{{ r.calories || 0 }}</div>
+            <div class="stat-lbl">总热量 kcal</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val">{{ r.cookingTime || 0 }}′</div>
+            <div class="stat-lbl">烹饪时间</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val">{{ difficultyText }}</div>
+            <div class="stat-lbl">难度</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">
+          🥬 所需食材
+          <small>点击食材可查看营养与关联菜品</small>
+        </div>
+        <div class="ing-row" v-for="it in r.ingredients" :key="it.ingredientId" @click="goIngredient(it.ingredientId)">
+          <div class="ing-thumb">
+            <img v-if="it.image" :src="it.image" :alt="it.name" @error="$event.target.style.display='none'">
+          </div>
+          <div class="ing-name">{{ it.name }}<span>可点击 ›</span></div>
+          <div class="ing-amt">{{ fmt(it.amount) }}{{ it.unit || '克' }}</div>
+          <div class="ing-kcal">{{ it.calories }} kcal</div>
+          <span class="arrow">›</span>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">👩‍🍳 做法步骤</div>
+        <div class="step" v-for="(s, i) in r.steps" :key="i">
+          <div class="step-no">{{ i + 1 }}</div>
+          <div class="step-text">{{ s }}</div>
+        </div>
+      </div>
+
+      <div class="section-card" v-if="r.related && r.related.length">
+        <div class="section-title">🍽 同菜系推荐</div>
+        <div class="related-scroll">
+          <div class="rel-card" v-for="x in r.related" :key="x.id" @click="goRecipe(x.id)">
+            <div class="rel-cover">
+              <img v-if="x.image" :src="x.image" :alt="x.name" loading="lazy">
+              <span v-else>🍲</span>
+            </div>
+            <div class="rel-name">{{ x.name }}</div>
+            <div class="rel-meta">{{ x.calories }} kcal · {{ x.cuisineType }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bottom-space"></div>
+      <div class="bottom-bar">
+        <button class="btn btn-ghost" @click="goList">浏览菜谱</button>
+        <button class="btn btn-primary" @click="goMealPlan">去智能配餐</button>
+      </div>
+    </div>
+
+    <div v-if="!r.id && !error" class="empty-state" style="padding-top:140px"><span>加载中…</span></div>
+    <div v-if="error" class="empty-state" style="padding-top:140px;color:#EF4444">{{ error }}</div>
+  </div>
+
+  <script src="js/vue.min.js"></script>
+  <script src="js/axios.min.js"></script>
+  <script src="js/request.js"></script>
+  <script src="js/utils.js"></script>
+  <script>
+    new Vue({
+      el: '#app',
+      data: { r: {}, error: null, scrolled: false },
+      computed: {
+        tasteList() {
+          return (this.r.tasteProfile || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        },
+        difficultyText() {
+          var d = this.r.difficulty || 1;
+          return d >= 3 ? '困难' : (d === 2 ? '中等' : '简单');
+        },
+      },
+      async created() {
+        window.addEventListener('scroll', () => { this.scrolled = window.scrollY > 160; });
+        const id = Utils.getParam('id');
+        if (!id) { this.error = '参数错误'; return; }
+        try {
+          const res = await axios.get('/api/recipe/browse/' + id);
+          this.r = (res.data && res.data.data) || {};
+          if (!this.r.id) this.error = '菜谱不存在';
+          document.title = (this.r.name || '菜谱详情') + ' - IntellRecipe';
+        } catch (e) {
+          console.error(e);
+          this.error = '加载失败，请稍后重试';
+        }
+      },
+      methods: {
+        fmt(v) {
+          if (v === null || v === undefined) return '';
+          var n = Number(v);
+          return isNaN(n) ? v : (Math.round(n * 10) / 10);
+        },
+        goIngredient(id) { location.href = 'ingredient-detail.html?id=' + id; },
+        goRecipe(id) { location.href = 'recipe-detail.html?id=' + id; },
+        goList() { location.href = 'recipe-list.html'; },
+        goMealPlan() { location.href = 'meal-plan.html'; },
+      }
+    });
+  </script>
+</body>
+</html>

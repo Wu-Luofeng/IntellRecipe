@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>菜谱大全 - IntellRecipe</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/theme.css">
+  <style>
+    .top-bar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      background: var(--bg-card); padding: 8px 12px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .top-row { display: flex; align-items: center; gap: 8px; height: 40px; }
+    .back-btn {
+      width: 34px; height: 34px; border-radius: 50%; display: flex;
+      align-items: center; justify-content: center; cursor: pointer; color: var(--text-main);
+      background: var(--bg); flex-shrink: 0;
+    }
+    .page-title { font-size: 17px; font-weight: 700; margin-right: auto; }
+    .count-badge { font-size: 12px; color: var(--text-sub); background: var(--bg); padding: 4px 10px; border-radius: 12px; }
+    .search-wrap {
+      background: var(--bg); border-radius: 20px; display: flex; align-items: center;
+      padding: 0 12px; gap: 8px; height: 38px; margin-top: 8px;
+    }
+    .search-wrap svg { color: var(--text-hint); width: 17px; height: 17px; flex-shrink: 0; }
+    .search-wrap input { flex: 1; border: none; background: transparent; outline: none; font-size: 14px; min-width: 0; }
+    .clear-btn { color: var(--text-hint); font-size: 13px; padding: 4px; cursor: pointer; }
+    .chip-row {
+      display: flex; gap: 8px; overflow-x: auto; padding: 8px 0;
+      scrollbar-width: none;
+    }
+    .chip-row::-webkit-scrollbar { display: none; }
+    .chip {
+      flex-shrink: 0; padding: 4px 13px; border-radius: 15px; font-size: 12px; font-weight: 500;
+      background: var(--bg); color: var(--text-sub); cursor: pointer;
+      transition: background var(--transition), color var(--transition);
+      border: 1px solid transparent;
+    }
+    .chip.active { background: var(--primary-light); color: var(--primary-dark); border-color: var(--primary); }
+    .chip.taste.active { background: var(--accent-light); color: var(--accent); border-color: var(--accent); }
+    .top-h { height: 136px; }
+
+    .content { padding: 8px 12px 40px; }
+
+    /* 命中的食材（搜成分名 → 食材详情） */
+    .matched-card {
+      background: var(--bg-card); border-radius: var(--radius-md); padding: 10px 12px;
+      margin-bottom: 10px; box-shadow: var(--shadow-sm);
+    }
+    .matched-title { font-size: 12px; color: var(--text-sub); margin-bottom: 8px; }
+    .matched-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .matched-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+      background: var(--primary-light); color: var(--primary-dark);
+      border-radius: 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .matched-pill small { font-weight: 400; opacity: .75; font-size: 11px; }
+
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    @media (min-width: 720px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+    .recipe-card {
+      background: var(--bg-card); border-radius: var(--radius-md); overflow: hidden;
+      box-shadow: var(--shadow-sm); cursor: pointer; display: flex; flex-direction: column;
+      transition: transform var(--transition);
+    }
+    .recipe-card:active { transform: scale(.98); }
+    .cover {
+      width: 100%; aspect-ratio: 4/3; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; font-size: 34px; overflow: hidden;
+    }
+    .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .rc-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+    .rc-name { font-size: 15px; font-weight: 700; line-height: 1.3; }
+    .rc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+    .rc-tags .tag { font-size: 10px; padding: 2px 6px; }
+    .rc-meta { font-size: 11px; color: var(--text-sub); display: flex; gap: 8px; flex-wrap: wrap; }
+    .rc-meta b { color: var(--accent); font-weight: 600; }
+    .rc-ings { font-size: 11px; color: var(--text-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .load-more { text-align: center; padding: 18px; color: var(--text-sub); font-size: 13px; }
+    .load-more .btn { height: 36px; font-size: 13px; padding: 0 22px; }
+    .empty-state { padding: 60px 16px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="top-bar">
+      <div class="top-row">
+        <div class="back-btn" onclick="location.href='index.html'">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+        </div>
+        <span class="page-title">菜谱大全</span>
+        <span class="count-badge" v-if="!loading">共 {{ total }} 道菜</span>
+      </div>
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+        <input v-model.trim="keyword" @input="onKeywordInput" @keyup.enter="doSearch" type="text"
+               placeholder="搜菜名或食材名，如「豆腐」「鱼香」">
+        <span class="clear-btn" v-if="keyword" @click="clearKeyword">清空</span>
+      </div>
+      <div class="chip-row">
+        <div class="chip" :class="{active: !cuisine}" @click="pickCuisine('')">全部菜系</div>
+        <div class="chip" v-for="c in cuisines" :key="c.name"
+             :class="{active: cuisine === c.name}" @click="pickCuisine(c.name)">
+          {{ c.name }}<span style="opacity:.55;font-size:10px"> {{ c.cnt }}</span>
+        </div>
+      </div>
+      <div class="chip-row" style="padding-top:0" v-if="!ingredientId">
+        <div class="chip taste" :class="{active: !taste}" @click="pickTaste('')">不限口味</div>
+        <div class="chip taste" v-for="t in tastes" :key="t"
+             :class="{active: taste === t}" @click="pickTaste(t)">{{ t }}</div>
+      </div>
+    </div>
+    <div class="top-h" :style="ingredientId ? 'height:104px' : ''"></div>
+
+    <div class="content">
+      <!-- 搜成分名命中食材：直达食材详情 -->
+      <div class="matched-card" v-if="matchedIngredients.length && !ingredientId">
+        <div class="matched-title">找到相关食材（点击查看食材详情与关联菜品）</div>
+        <div class="matched-list">
+          <span class="matched-pill" v-for="m in matchedIngredients" :key="m.id"
+                @click="goIngredient(m.id)">
+            {{ m.name }} <small>{{ m.nutritionValue || '' }}</small> ›
+          </span>
+        </div>
+      </div>
+
+      <div class="grid" v-if="list.length">
+        <div class="recipe-card" v-for="r in list" :key="r.id" @click="goDetail(r.id)">
+          <div class="cover">
+            <img v-if="r.image" :src="r.image" :alt="r.name" loading="lazy" @error="$event.target.style.display='none'">
+            <span v-else>🍲</span>
+          </div>
+          <div class="rc-body">
+            <div class="rc-name">{{ r.name }}</div>
+            <div class="rc-tags">
+              <span class="tag tag-primary" v-if="r.cuisineType">{{ r.cuisineType }}</span>
+              <span class="tag tag-accent" v-for="t in tasteList(r.tasteProfile)" :key="t">{{ t }}</span>
+            </div>
+            <div class="rc-meta">
+              <span>🔥 <b>{{ r.calories || 0 }}</b> kcal</span>
+              <span>⏱ {{ r.cookingTime || 0 }} 分钟</span>
+            </div>
+            <div class="rc-ings" v-if="r.ingredientNames && r.ingredientNames.length">
+              {{ r.ingredientNames.join(' · ') }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="loading" class="load-more">加载中…</div>
+      <div v-else-if="!hasMore && list.length" class="load-more">— 已显示全部 {{ total }} 道 —</div>
+      <div v-else-if="!list.length" class="empty-state">
+        <svg viewBox="0 0 24 24" fill="currentColor" style="width:64px;height:64px;opacity:.35"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+        <span>没有找到相关菜谱，换个菜名或食材名试试</span>
+      </div>
+      <div class="load-more" v-if="hasMore && list.length">
+        <button class="btn btn-ghost" @click="loadMore">加载更多</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/vue.min.js"></script>
+  <script src="js/axios.min.js"></script>
+  <script src="js/request.js"></script>
+  <script src="js/utils.js"></script>
+  <script>
+    new Vue({
+      el: '#app',
+      data: {
+        keyword: '', cuisine: '', taste: '', ingredientId: null,
+        list: [], total: 0, page: 1, size: 12, loading: false, hasMore: false,
+        cuisines: [], matchedIngredients: [], tastes: ['辣', '清淡', '酸', '甜', '鲜', '香', '麻'],
+        timer: null,
+      },
+      created() {
+        var q = new URLSearchParams(location.search);
+        if (q.get('keyword')) this.keyword = q.get('keyword');
+        if (q.get('cuisine')) this.cuisine = q.get('cuisine');
+        if (q.get('taste')) this.taste = q.get('taste');
+        if (q.get('ingredientId')) this.ingredientId = Number(q.get('ingredientId'));
+        this.reset();
+      },
+      methods: {
+        tasteList(tp) {
+          return (tp || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 2);
+        },
+        onKeywordInput() {
+          clearTimeout(this.timer);
+          this.timer = setTimeout(() => this.reset(), 350);
+        },
+        doSearch() { this.reset(); },
+        clearKeyword() { this.keyword = ''; this.reset(); },
+        pickCuisine(c) { this.cuisine = c; this.reset(); },
+        pickTaste(t) { this.taste = t; this.reset(); },
+        reset() { this.list = []; this.page = 1; this.total = 0; this.hasMore = false; this.loadMore(); },
+        async loadMore() {
+          if (this.loading) return;
+          this.loading = true;
+          try {
+            var params = { page: this.page, size: this.size };
+            if (this.keyword) params.keyword = this.keyword;
+            if (this.cuisine) params.cuisine = this.cuisine;
+            if (this.taste) params.taste = this.taste;
+            if (this.ingredientId) params.ingredientId = this.ingredientId;
+            const res = await axios.get('/api/recipe/browse/list', { params: params });
+            const data = res.data && res.data.data ? res.data.data : {};
+            this.list = this.page === 1 ? (data.list || []) : this.list.concat(data.list || []);
+            this.total = data.total || 0;
+            this.hasMore = !!data.hasMore;
+            this.matchedIngredients = this.page === 1 ? (data.matchedIngredients || []) : this.matchedIngredients;
+            if (data.cuisines && data.cuisines.length) this.cuisines = data.cuisines;
+            if (this.hasMore) this.page++;
+          } catch (e) {
+            console.error(e);
+            Utils.toast('加载失败，请稍后重试');
+          } finally { this.loading = false; }
+        },
+        goDetail(id) { location.href = 'recipe-detail.html?id=' + id; },
+        goIngredient(id) { location.href = 'ingredient-detail.html?id=' + id; },
+      }
+    });
+  </script>
+</body>
+</html>

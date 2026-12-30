@@ -88,7 +88,7 @@ IntellRecipe/
 
 ### 4. 智能食谱规划（毕业设计核心功能）
 - **记录 → 食谱 → 按克下单一体化**：读取当天 `diet_log`（精确到克）→ 早/午/晚各配菜 → 热量配平 → 按克采购清单 → 一键加入购物车
-- **口味偏好向量库（Qdrant）**：`preference_memory`（每用户一条口味偏好文本向量）+ `dish_profile`（24 道菜画像向量）；
+- **口味偏好向量库（Qdrant）**：`preference_memory`（每用户一条口味偏好文本向量）+ `dish_profile`（554 道菜画像向量）；
   256 维特征哈希 embedding（字符 unigram/bigram + 餐饮领域同义词扩展，确定、离线），配餐时用偏好文本召回同口味菜品，
   菜品卡片显示「口味匹配 N%」；Qdrant 掉线自动降级为进程内内存向量暴力检索（双写镜像）
 - **DeepSeek 智能配餐**：每餐一条 prompt（记录食材/热量目标/口味偏好/向量召回参考菜/排除与保留菜名/食材 id 清单），
@@ -107,8 +107,16 @@ IntellRecipe/
 - **按克采购清单**：每项给出需买克数 `needGrams`、最低起购/步长归一后的实买克数 `buyGrams`（`minApplied` 标记触发起购）、
   按克小计与总价；前端「智能食谱」页（`meal-plan.html`）可查看三餐配比与做法、逐道换菜、修改口味偏好（写入向量库）、一键按克加购
 - **迁移脚本**：`docker/mysql/init/zz_20261230_platform_mall.sql`（平台自营一食材一 SKU）、
-  `zz_20261231_recipe_expand.sql`（菜谱扩充到 24 道）、`zz_20261231_market_by_gram.sql`（按克称重：min_grams/step_grams/grams、库存×100）
+  `zz_20261231_recipe_expand.sql`（菜谱扩充到 24 道）、`zz_20261231_market_by_gram.sql`（按克称重：min_grams/step_grams/grams、库存×100）、
+  `zz_20261231_catalog_expand.sql`（食材/菜谱大扩充：331 种食材 + 554 道菜 + 331 个按克 SKU，数据源在 `seed_expand/`，可用 `work/gen_seed_expand.py` 重新生成）
   —— 线上已有库需手动执行一次（新装容器会自动执行）
+- **菜谱 / 食材浏览检索**：
+  - `GET /recipe/browse/list`（公开，无需登录）：`keyword` 同时匹配菜名/描述/**食材名**，并返回 `matchedIngredients`（命中的食材，可直达食材详情）；
+    支持 `cuisine` 菜系、`taste` 口味、`ingredientId` 按食材筛关联菜品，分页返回 `total/page/hasMore/cuisines`；
+  - `GET /recipe/browse/{id}`：菜谱详情（配料克数、每100g热量与折算热量、做法步骤、同菜系推荐）；
+  - 前端 `recipe-list.html`（菜谱大全：搜索 + 菜系/口味筛选 + 搜食材命中直达「食材详情」）、`recipe-detail.html`（配料表可点进食材、步骤、同菜系推荐）；
+    `ingredient-detail.html` 新增「关联菜品」区块（`/recipe/browse/list?ingredientId=`），`ingredient-list.html` 按 id 升序滚动展示全部 331 种食材；
+  - 验收脚本：`python work/verify_catalog.py [http://127.0.0.1:8085]`（数据源 + 接口共 24 项断言）
 - **Agent 工具**：`agent-service` 的 `plan_daily_meals` 工具直接调用该接口，模型只复述结果不算克数
 
 ## 数据库设计
