@@ -36,4 +36,5 @@ ls -lh \
   user-service/target/*.jar \
   item-service/target/*.jar \
   voucher-service/target/*.jar \
-  diet-service/target/*.jar
+  diet-service/target/*.jar \
+  recipe-service/target/*.jar
